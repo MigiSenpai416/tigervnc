@@ -141,6 +141,7 @@ VENCRYPT = {
 ENC_RAW = 0
 ENC_DESKTOP_SIZE = -223
 ENC_LAST_RECT = -224
+ENC_CURSOR = -239
 ENC_EXT_DESKTOP_SIZE = -308
 ENC_LED_STATE = -261
 
@@ -161,7 +162,7 @@ class RFBError(Exception):
 class RFBClient:
     def __init__(self, host="127.0.0.1", port=5900, security="VncAuth",
                  password=None, username=None, timeout=10.0,
-                 unix_path=None, sock=None, led_state=False):
+                 unix_path=None, sock=None, led_state=False, local_cursor=False):
         self.log = []
         if sock is not None:
             self.sock = sock
@@ -177,6 +178,7 @@ class RFBClient:
         self.bells = 0
         self.ext_desktop_size = []   # (reason, status, w, h, screens)
         self._led_state = led_state
+        self._local_cursor = local_cursor
         self._handshake(security, password, username)
 
     # -- low level
@@ -254,6 +256,8 @@ class RFBClient:
         if self._led_state:
             # the server then leaves lock key state to the client
             encs.append(ENC_LED_STATE)
+        if self._local_cursor:
+            encs.append(ENC_CURSOR)
         self._send(struct.pack(">BxH", 2, len(encs)) +
                    b"".join(struct.pack(">i", e) for e in encs))
 
@@ -411,6 +415,8 @@ class RFBClient:
                     self._resize_fb(w, h)
             elif enc == ENC_LED_STATE:
                 self.leds = self._u8()
+            elif enc == ENC_CURSOR:
+                self._recv(w * h * 4 + ((w + 7) // 8) * h)
             elif enc == ENC_LAST_RECT:
                 break
             else:

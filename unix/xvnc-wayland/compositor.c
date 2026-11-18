@@ -119,6 +119,7 @@ extern const unsigned int code_map_qnum_to_xorgevdev_len;
 #define WVNC_BTN_MIDDLE 0x112
 #define WVNC_BTN_SIDE   0x113
 #define WVNC_BTN_EXTRA  0x114
+#define POINTER_BUTTON_MASK 0x187  /* buttons 1-3 and 8-9, excluding scroll */
 
 #define MAX_PRESSED_KEYS 64
 #define MAX_SCREENS 16
@@ -406,6 +407,15 @@ static void set_nonblock(int fd)
     fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
+/* Remove a listener if it was ever added (the struct is calloc'ed) */
+static void remove_listener(struct wl_listener* l)
+{
+  if (l->link.next != NULL) {
+    wl_list_remove(&l->link);
+    l->link.next = l->link.prev = NULL;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Framebuffer                                                         */
 /* ------------------------------------------------------------------ */
@@ -651,10 +661,36 @@ static struct view* focused_view(struct wvnc_compositor* c)
   return NULL;
 }
 
+static struct wlr_surface* exclusive_layer_surface(struct wvnc_compositor* c)
+{
+  struct wlr_layer_surface_v1* best = NULL;
+  struct layer* l;
+
+  wl_list_for_each(l, &c->layers, link) {
+    struct wlr_layer_surface_v1* ls = l->layer_surface;
+    if (!ls->surface->mapped ||
+        ls->current.layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP ||
+        ls->current.keyboard_interactive !=
+          ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)
+      continue;
+    if (!best || ls->current.layer > best->current.layer)
+      best = ls;
+  }
+  return best ? best->surface : NULL;
+}
+
 static void focus_surface(struct wvnc_compositor* c,
                           struct wlr_surface* surface)
 {
   struct wlr_keyboard* kb = &c->keyboard;
+  struct wlr_surface* exclusive = exclusive_layer_surface(c);
+
+  if (exclusive) {
+    struct view* prev = focused_view(c);
+    if (prev)
+      view_set_activated(prev, false);
+    surface = exclusive;
+  }
   if (c->seat->keyboard_state.focused_surface == surface)
     return;
   if (surface)
@@ -684,6 +720,10 @@ static void focus_view(struct view* v)
 
   if (prev == v)
     return;
+  if (exclusive_layer_surface(c)) {
+    focus_surface(c, view_surface(v));
+    return;
+  }
   if (prev)
     view_set_activated(prev, false);
   view_set_activated(v, true);
@@ -2227,7 +2267,7 @@ static void begin_grab(struct view* v, enum grab_mode mode, uint32_t edges)
   c->grab_edges = edges;
   c->grab_x = c->px;
   c->grab_y = c->py;
-  wlr_seat_pointer_clear_focus(c->seat);
+  wlr_seat_pointer_notify_clear_focus(c->seat);
 }
 
 static void xdg_request_move(struct wl_listener* listener, void* data)
@@ -2423,7 +2463,10 @@ static void arrange_layers(struct wvnc_compositor* c)
         continue;
       if ((pass == 0) != exclusive)
         continue;
-      wlr_scene_layer_surface_v1_configure(l->scene, &full, &usable);
+      struct wlr_box available = usable;
+      wlr_scene_layer_surface_v1_configure(l->scene, &full, &available);
+      if (ls->surface->mapped)
+        usable = available;
     }
   }
 
@@ -2433,25 +2476,35 @@ static void arrange_layers(struct wvnc_compositor* c)
   }
 }
 
+static void update_layer_focus(struct layer* l)
+{
+  struct wvnc_compositor* c = l->c;
+  struct wlr_layer_surface_v1* ls = l->layer_surface;
+  struct wlr_surface* exclusive = exclusive_layer_surface(c);
+  if (exclusive) {
+    switcher_finish(c, false);
+    focus_surface(c, exclusive);
+  } else if (c->seat->keyboard_state.focused_surface == ls->surface &&
+             (!ls->surface->mapped || ls->current.keyboard_interactive ==
+              ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE)) {
+    focus_next_view(c);
+  }
+}
+
 static void layer_map(struct wl_listener* listener, void* data)
 {
   struct layer* l = wl_container_of(listener, l, map);
-  struct wvnc_compositor* c = l->c;
   (void)data;
-  arrange_layers(c);
-  if (l->layer_surface->current.keyboard_interactive ==
-      ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)
-    focus_surface(c, l->layer_surface->surface);
+  arrange_layers(l->c);
+  update_layer_focus(l);
 }
 
 static void layer_unmap(struct wl_listener* listener, void* data)
 {
   struct layer* l = wl_container_of(listener, l, unmap);
-  struct wvnc_compositor* c = l->c;
   (void)data;
-  arrange_layers(c);
-  if (c->seat->keyboard_state.focused_surface == l->layer_surface->surface)
-    focus_next_view(c);
+  arrange_layers(l->c);
+  update_layer_focus(l);
 }
 
 static void layer_commit(struct wl_listener* listener, void* data)
@@ -2467,6 +2520,8 @@ static void layer_commit(struct wl_listener* listener, void* data)
 
   if (ls->initial_commit || ls->current.committed)
     arrange_layers(c);
+
+  update_layer_focus(l);
 }
 
 static void layer_new_popup(struct wl_listener* listener, void* data)
@@ -2931,7 +2986,7 @@ static void set_named_cursor(struct wvnc_compositor* c, const char* name)
   c->cursor_is_default = true;
 }
 
-static void set_default_cursor(struct wvnc_compositor* c)
+void wvnc_sync_cursor(struct wvnc_compositor* c)
 {
   set_named_cursor(c, "default");
 }
@@ -2940,8 +2995,8 @@ static void clear_cursor_surface(struct wvnc_compositor* c)
 {
   if (!c->cursor_surface)
     return;
-  wl_list_remove(&c->cursor_surface_commit.link);
-  wl_list_remove(&c->cursor_surface_destroy.link);
+  remove_listener(&c->cursor_surface_commit);
+  remove_listener(&c->cursor_surface_destroy);
   c->cursor_surface = NULL;
 }
 
@@ -2996,6 +3051,7 @@ static void cursor_surface_destroy(struct wl_listener* listener, void* data)
     wl_container_of(listener, c, cursor_surface_destroy);
   (void)data;
   clear_cursor_surface(c);
+  wvnc_sync_cursor(c);
 }
 
 static void handle_request_set_cursor(struct wl_listener* listener,
@@ -3083,7 +3139,7 @@ static void clear_implicit_grab(struct wvnc_compositor* c)
 {
   if (!c->implicit_grab)
     return;
-  wl_list_remove(&c->implicit_grab_destroy.link);
+  remove_listener(&c->implicit_grab_destroy);
   c->implicit_grab = NULL;
 }
 
@@ -3167,7 +3223,7 @@ static void pointer_motion(struct wvnc_compositor* c, uint32_t time)
   }
 
   /* Implicit grab: keep delivering to the surface that got the press */
-  if (c->implicit_grab && (c->button_mask & 0x7)) {
+  if (c->implicit_grab && (c->button_mask & POINTER_BUTTON_MASK)) {
     int lx, ly;
     if (find_surface_node(&c->scene->tree, c->implicit_grab, &lx, &ly)) {
       wlr_seat_pointer_notify_motion(c->seat, time, c->px - lx, c->py - ly);
@@ -3177,14 +3233,17 @@ static void pointer_motion(struct wvnc_compositor* c, uint32_t time)
 
   surface = surface_at(c, c->px, c->py, &sx, &sy, &owner);
   if (surface) {
+    struct wlr_seat_client* client = c->seat->pointer_state.focused_client;
     set_deco_hover(c, NULL, -1);
-    if (c->seat->pointer_state.focused_surface != surface)
-      c->cursor_is_default = false;
+    if (!client || client->client != wl_resource_get_client(surface->resource)) {
+      clear_cursor_surface(c);
+      wvnc_sync_cursor(c);
+    }
     wlr_seat_pointer_notify_enter(c->seat, surface, sx, sy);
     wlr_seat_pointer_notify_motion(c->seat, time, sx, sy);
   } else {
     clear_cursor_surface(c);
-    wlr_seat_pointer_clear_focus(c->seat);
+    wlr_seat_pointer_notify_clear_focus(c->seat);
     const char* name = "default";
     struct view* hover = NULL;
     int hover_kind = -1;
@@ -3278,31 +3337,35 @@ void wvnc_pointer_event(struct wvnc_compositor* c, int x, int y,
 {
   static const uint32_t buttons[] = {
     WVNC_BTN_LEFT, WVNC_BTN_MIDDLE, WVNC_BTN_RIGHT,
+    [7] = WVNC_BTN_SIDE, [8] = WVNC_BTN_EXTRA,
   };
   uint32_t time = now_msec();
   uint16_t changed = mask ^ c->button_mask;
   bool frame = false;
 
-  if (x != (int)c->px || y != (int)c->py) {
+  /* A click closes the window switcher, nothing selected */
+  if ((changed & mask & 0x7) && c->sw.active)
+    switcher_finish(c, false);
+
+  /* A window may have appeared or moved under a stationary pointer */
+  if (x != (int)c->px || y != (int)c->py ||
+      (changed & mask && (c->button_mask & POINTER_BUTTON_MASK) == 0)) {
     c->px = x;
     c->py = y;
     pointer_motion(c, time);
     frame = true;
   }
 
-  /* A click closes the window switcher, nothing selected */
-  if ((changed & mask & 0x7) && c->sw.active)
-    switcher_finish(c, false);
-
   /* First button press: focus/raise and start an implicit grab */
-  if ((changed & mask & 0x7) && c->grab_mode == GRAB_NONE &&
-      (c->button_mask & 0x7) == 0) {
+  if ((changed & mask & POINTER_BUTTON_MASK) && c->grab_mode == GRAB_NONE &&
+      (c->button_mask & POINTER_BUTTON_MASK) == 0) {
     double sx, sy;
     struct owner* owner;
     struct wlr_surface* s;
     struct wlr_scene_node* node =
       wlr_scene_node_at(&c->scene->tree.node, c->px, c->py, &sx, &sy);
-    if (node && (node->type == WLR_SCENE_NODE_RECT ||
+    if ((changed & mask & 0x7) && node &&
+        (node->type == WLR_SCENE_NODE_RECT ||
                  (node->type == WLR_SCENE_NODE_BUFFER &&
                   !wlr_scene_surface_try_from_buffer(
                      wlr_scene_buffer_from_node(node)))) &&
@@ -3314,7 +3377,8 @@ void wvnc_pointer_event(struct wvnc_compositor* c, int x, int y,
       goto buttons_done;
     }
     s = surface_at(c, c->px, c->py, &sx, &sy, &owner);
-    focus_owner(c, owner, s);
+    if (changed & mask & 0x7)
+      focus_owner(c, owner, s);
     clear_implicit_grab(c);
     if (s) {
       c->implicit_grab = s;
@@ -3326,21 +3390,12 @@ void wvnc_pointer_event(struct wvnc_compositor* c, int x, int y,
   c->button_mask = mask;
 buttons_done:
 
-  for (int i = 0; i < 3; i++) {
-    if (!(changed & (1 << i)))
+  for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+    uint16_t bit = 1 << i;
+    if (!buttons[i] || !(changed & bit))
       continue;
     if (c->grab_mode == GRAB_NONE)
-      notify_button(c, time, buttons[i], mask & (1 << i));
-    frame = true;
-  }
-
-  /* Back / forward (rfb extended buttons 8 and 9) */
-  if (changed & (1 << 7)) {
-    notify_button(c, time, WVNC_BTN_SIDE, mask & (1 << 7));
-    frame = true;
-  }
-  if (changed & (1 << 8)) {
-    notify_button(c, time, WVNC_BTN_EXTRA, mask & (1 << 8));
+      notify_button(c, time, buttons[i], mask & bit);
     frame = true;
   }
 
@@ -3364,10 +3419,10 @@ buttons_done:
       c->grab_view = NULL;
       pointer_motion(c, time);
     }
-    if (c->implicit_grab) {
-      clear_implicit_grab(c);
-      pointer_motion(c, time);
-    }
+  }
+  if ((c->button_mask & POINTER_BUTTON_MASK) == 0 && c->implicit_grab) {
+    clear_implicit_grab(c);
+    pointer_motion(c, time);
   }
 
   if (frame)
@@ -3587,21 +3642,6 @@ static bool mod_held(struct wvnc_compositor* c, const char* name)
 }
 
 /* An exclusive keyboard layer surface (e.g. a lock screen) has focus */
-static bool exclusive_layer_focused(struct wvnc_compositor* c)
-{
-  struct wlr_surface* f = c->seat->keyboard_state.focused_surface;
-  struct layer* l;
-  if (!f)
-    return false;
-  wl_list_for_each(l, &c->layers, link) {
-    if (l->layer_surface->surface == f &&
-        l->layer_surface->current.keyboard_interactive ==
-          ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)
-      return true;
-  }
-  return false;
-}
-
 static void process_key(struct wvnc_compositor* c, uint32_t keysym,
                         uint32_t qnum, bool down, bool raw,
                         bool avoid_numlock);
@@ -3624,7 +3664,7 @@ void wvnc_key_event(struct wvnc_compositor* c, uint32_t keysym,
    */
   if (down && (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) &&
       (c->sw.active || (mod_held(c, XKB_MOD_NAME_ALT) &&
-                        !exclusive_layer_focused(c)))) {
+                        !exclusive_layer_surface(c)))) {
     bool back = sym == XKB_KEY_ISO_Left_Tab ||
                 mod_held(c, XKB_MOD_NAME_SHIFT);
     if (c->sw.active) {
@@ -4030,10 +4070,10 @@ static int reader_ready(int fd, uint32_t mask, void* data)
   struct wvnc_compositor* c = r->c;
 
   for (;;) {
-    if (r->cap - r->len < 4096) {
+    if (r->cap <= r->len + 1) {
       size_t ncap = r->cap ? r->cap * 2 : 8192;
-      if (ncap > MAX_SELECTION_SIZE + 8192)
-        break;
+      if (ncap > MAX_SELECTION_SIZE + 2)
+        ncap = MAX_SELECTION_SIZE + 2;
       char* n = realloc(r->data, ncap);
       if (!n)
         break;
@@ -4109,10 +4149,20 @@ void wvnc_request_selection(struct wvnc_compositor* c)
   set_nonblock(fds[0]);
 
   struct pending_read* r = calloc(1, sizeof(*r));
+  if (!r) {
+    close(fds[0]);
+    close(fds[1]);
+    return;
+  }
   r->c = c;
   r->fd = fds[0];
   r->source = wl_event_loop_add_fd(c->loop, fds[0], WL_EVENT_READABLE,
                                    reader_ready, r);
+  if (!r->source) {
+    close(fds[1]);
+    reader_free(r);
+    return;
+  }
   c->reader = r;
 
   /* The source takes ownership of the write end */
@@ -4144,14 +4194,17 @@ static void handle_request_set_primary_selection(struct wl_listener* listener,
 static void handle_set_selection(struct wl_listener* listener, void* data)
 {
   struct wvnc_compositor* c = wl_container_of(listener, c, set_selection);
+  struct wlr_data_source* source = c->seat->selection_source;
   (void)data;
   nested_bridge_host_selection(c->bridge);
   if (is_vnc_source(c->seat, WVNC_SELECTION_CLIPBOARD))
     return;
+  if (c->reader)
+    reader_free(c->reader);
   c->last_announced = WVNC_SELECTION_CLIPBOARD;
   if (c->cb.selection_announce)
     c->cb.selection_announce(c->cb.data, WVNC_SELECTION_CLIPBOARD,
-                             c->seat->selection_source != NULL);
+                             source && pick_mime(&source->mime_types));
 }
 
 static void handle_set_primary_selection(struct wl_listener* listener,
@@ -4159,21 +4212,23 @@ static void handle_set_primary_selection(struct wl_listener* listener,
 {
   struct wvnc_compositor* c =
     wl_container_of(listener, c, set_primary_selection);
+  struct wlr_primary_selection_source* source = c->seat->primary_selection_source;
   (void)data;
   nested_bridge_host_primary(c->bridge);
   if (is_vnc_source(c->seat, WVNC_SELECTION_PRIMARY))
     return;
   /* Losing PRIMARY doesn't clear the VNC clipboard (same as Xvnc) */
-  if (!c->seat->primary_selection_source)
+  if (!source || !pick_mime(&source->mime_types))
     return;
   if (c->cb.selection_announce)
     c->cb.selection_announce(c->cb.data, WVNC_SELECTION_PRIMARY, true);
 }
 
 /* Called by the C++ side once it has decided to forward PRIMARY */
-void wvnc_note_primary_announced(struct wvnc_compositor* c);
 void wvnc_note_primary_announced(struct wvnc_compositor* c)
 {
+  if (c->reader)
+    reader_free(c->reader);
   c->last_announced = WVNC_SELECTION_PRIMARY;
 }
 
@@ -4181,25 +4236,31 @@ void wvnc_note_primary_announced(struct wvnc_compositor* c)
 /* Setup                                                               */
 /* ------------------------------------------------------------------ */
 
-static void setup_keyboard(struct wvnc_compositor* c)
+static bool setup_keyboard(struct wvnc_compositor* c)
 {
   struct xkb_context* ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+  if (!ctx)
+    return false;
   /* NULL names: honours XKB_DEFAULT_{RULES,MODEL,LAYOUT,VARIANT,OPTIONS} */
   struct xkb_keymap* keymap =
     xkb_keymap_new_from_names(ctx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+  xkb_context_unref(ctx);
+  if (!keymap)
+    return false;
 
   wlr_keyboard_init(&c->keyboard, &keyboard_impl, "vnc-keyboard");
-  if (keymap)
-    wlr_keyboard_set_keymap(&c->keyboard, keymap);
-  else
-    wlr_log(WLR_ERROR, "Failed to compile keymap");
-  wlr_keyboard_set_repeat_info(&c->keyboard, 25, 600);
+  bool ok = wlr_keyboard_set_keymap(&c->keyboard, keymap);
   xkb_keymap_unref(keymap);
-  xkb_context_unref(ctx);
+  if (!ok) {
+    wlr_keyboard_finish(&c->keyboard);
+    return false;
+  }
+  wlr_keyboard_set_repeat_info(&c->keyboard, 25, 600);
 
   c->keyboard_modifiers.notify = keyboard_modifiers;
   wl_signal_add(&c->keyboard.events.modifiers, &c->keyboard_modifiers);
   wlr_seat_set_keyboard(c->seat, &c->keyboard);
+  return true;
 }
 
 static struct wvnc_callbacks* log_cb;
@@ -4347,7 +4408,10 @@ struct wvnc_compositor* wvnc_compositor_create(const struct wvnc_options* opts,
   c->seat = wlr_seat_create(c->display, "seat0");
   wlr_seat_set_capabilities(c->seat, WL_SEAT_CAPABILITY_POINTER |
                                      WL_SEAT_CAPABILITY_KEYBOARD);
-  setup_keyboard(c);
+  if (!setup_keyboard(c)) {
+    wlr_log(WLR_ERROR, "Failed to set up the keyboard keymap");
+    goto fail;
+  }
   c->request_set_cursor.notify = handle_request_set_cursor;
   wl_signal_add(&c->seat->events.request_set_cursor, &c->request_set_cursor);
   c->request_set_selection.notify = handle_request_set_selection;
@@ -4408,8 +4472,6 @@ struct wvnc_compositor* wvnc_compositor_create(const struct wvnc_options* opts,
   }
 #endif
 
-  set_default_cursor(c);
-
   wvnc_text_init(SW_TEXT_PX);
   wvnc_log_info("Window switcher (Alt+Tab): icon formats %s, %s",
                 wvnc_icon_formats(),
@@ -4421,15 +4483,6 @@ struct wvnc_compositor* wvnc_compositor_create(const struct wvnc_options* opts,
 fail:
   wvnc_compositor_destroy(c);
   return NULL;
-}
-
-/* Remove a listener if it was ever added (the struct is calloc'ed) */
-static void remove_listener(struct wl_listener* l)
-{
-  if (l->link.next != NULL) {
-    wl_list_remove(&l->link);
-    l->link.next = l->link.prev = NULL;
-  }
 }
 
 void wvnc_compositor_destroy(struct wvnc_compositor* c)

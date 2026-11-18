@@ -109,8 +109,7 @@ static const struct { const char* name; int args; } ignoredXOptions[] = {
   { "-retro", 0 }, { "-tst", 0 }, { "-bs", 0 }, { "+bs", 0 },
   { "-su", 0 }, { "-core", 0 }, { "-terminate", 0 }, { "-once", 0 },
   { "-maxclients", 1 }, { "-audit", 1 }, { "-seat", 1 },
-  { "-nevershared", 0 }, { "-dontdisconnect", 0 }, { "+extension", 1 },
-  { "-extension", 1 }, { "-iglx", 0 }, { "+iglx", 0 }, { "-noclipboard", 0 },
+  { "+extension", 1 }, { "-extension", 1 }, { "-iglx", 0 }, { "+iglx", 0 },
 };
 
 // ---------------------------------------------------------------- Xauth
@@ -232,6 +231,8 @@ static void usage()
             "or 32)\n"
             "-pixelformat fmt       set pixel format (rgbNNN or bgrNNN)\n"
             "-inetd                 has been launched from inetd\n"
+            "-noclipboard           disable clipboard settings modification "
+            "via vncconfig\n"
             "-- cmd [args]          run cmd as the desktop session once "
             "the display is\n"
             "                       ready. The display keeps running "
@@ -289,10 +290,18 @@ static pid_t startSession(const std::vector<char*>& cmd,
     vlog.error(_("Failed to start session: %s"), strerror(errno));
     return -1;
   }
-  if (pid > 0)
+  if (pid > 0) {
+    setpgid(pid, pid);
     return pid;
+  }
 
   // Child
+  if (setpgid(0, 0) != 0) {
+    fprintf(stderr, "%s: failed to create session process group: %s\n",
+            programName, strerror(errno));
+    _exit(1);
+  }
+
   sigset_t set;
   sigemptyset(&set);
   sigprocmask(SIG_SETMASK, &set, nullptr);
@@ -335,6 +344,7 @@ int main(int argc, char** argv)
 {
   int displayNum = 0;
   bool explicitDisplay = false;
+  bool noClipboard = false;
   int width = 1024, height = 768;
   int inetdSock = -1;
   std::vector<char*> sessionCmd;
@@ -435,7 +445,7 @@ int main(int argc, char** argv)
     }
 
     if (strcmp(argv[i], "-inetd") == 0) {
-      if ((inetdSock = dup(0)) == -1) {
+      if ((inetdSock = fcntl(0, F_DUPFD_CLOEXEC, 3)) == -1) {
         fprintf(stderr, _("Failed to allocate a new file descriptor for "
                           "-inetd: %s\n"), strerror(errno));
         exit(1);
@@ -444,6 +454,12 @@ int main(int argc, char** argv)
       dup2(nullfd, 0);
       dup2(nullfd, 1);
       close(nullfd);
+      i++;
+      continue;
+    }
+
+    if (strcmp(argv[i], "-noclipboard") == 0) {
+      noClipboard = true;
       i++;
       continue;
     }
@@ -506,8 +522,12 @@ int main(int argc, char** argv)
     return 1;
 
   std::string socketName = (const char*)waylandDisplay;
-  if (socketName.empty())
-    socketName = "wayland-" + std::to_string(displayNum);
+  if (socketName.empty()) {
+    if (inetdSock != -1 && !explicitDisplay)
+      socketName = "wayland-tigervnc-" + std::to_string(getpid());
+    else
+      socketName = "wayland-" + std::to_string(displayNum);
+  }
   if (socketName.find('/') != std::string::npos) {
     vlog.error(_("WaylandDisplay must be a plain socket name"));
     return 1;
@@ -552,6 +572,7 @@ int main(int argc, char** argv)
   }
 
   std::list<network::SocketListener*> listeners;
+  pid_t sessionPid = -1;
   int ret = 0;
 
   try {
@@ -620,8 +641,6 @@ int main(int argc, char** argv)
       throw std::runtime_error(_("No path or port configured for "
                                  "incoming connections"));
 
-    (void)explicitDisplay;
-
     // Children (session, and anything started from it) talk to us
     setenv("WAYLAND_DISPLAY", desktop.socketName(), 1);
 
@@ -631,7 +650,7 @@ int main(int argc, char** argv)
       // Not "wayland-*", which clients scan for compositor sockets
       control.reset(new ControlSocket(std::string(getenv("XDG_RUNTIME_DIR")) +
                                       "/tigervnc-" + desktop.socketName() +
-                                      ".vncconfig", &server));
+                                      ".vncconfig", &server, noClipboard));
       vlog.info(_("vncconfig control socket: %s"),
                 control->getPath().c_str());
       // vncconfig finds it through this, also from inside a nested
@@ -648,7 +667,6 @@ int main(int argc, char** argv)
     }
 
     bool sessionPending = !sessionCmd.empty();
-    pid_t sessionPid = -1;
     struct timespec startTime;
     clock_gettime(CLOCK_MONOTONIC, &startTime);
 
@@ -685,14 +703,19 @@ int main(int argc, char** argv)
         caughtChild = 0;
         while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
           if (pid == sessionPid) {
-            if (WIFEXITED(status))
-              vlog.info(_("Session exited with status %d"),
-                        WEXITSTATUS(status));
-            else
-              vlog.info(_("Session terminated by signal %d"),
-                        WTERMSIG(status));
+            int sessionStatus;
+            if (WIFEXITED(status)) {
+              sessionStatus = WEXITSTATUS(status);
+              vlog.info(_("Session exited with status %d"), sessionStatus);
+            } else {
+              int sig = WTERMSIG(status);
+              sessionStatus = 128 + sig;
+              vlog.info(_("Session terminated by signal %d"), sig);
+            }
             sessionPid = -1;
             if (exitWithSession) {
+              kill(-pid, SIGHUP);
+              ret = sessionStatus;
               caughtTerm = 1;
             } else {
               vlog.info(_("The display keeps running until the server "
@@ -799,13 +822,13 @@ int main(int argc, char** argv)
       vlog.info(_("Terminating"));
 
     server.closeClients(_("The server is shutting down"));
-
-    if (sessionPid > 0)
-      kill(sessionPid, SIGHUP);
   } catch (std::exception& e) {
     vlog.error("%s", e.what());
     ret = 1;
   }
+
+  if (sessionPid > 0)
+    kill(-sessionPid, SIGHUP);
 
   // Run listener destructors; remove UNIX sockets etc
   for (network::SocketListener* listener : listeners)

@@ -120,6 +120,8 @@ bool wvnc_resize(struct wvnc_compositor* c, int width, int height);
 /* Input */
 void wvnc_pointer_event(struct wvnc_compositor* c, int x, int y,
                         uint16_t button_mask);
+/* Report the default cursor once the VNC server is ready */
+void wvnc_sync_cursor(struct wvnc_compositor* c);
 /* Report the current lock key LEDs through the leds callback */
 void wvnc_sync_leds(struct wvnc_compositor* c);
 void wvnc_key_event(struct wvnc_compositor* c, uint32_t keysym,

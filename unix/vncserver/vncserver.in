@@ -97,9 +97,6 @@ if ($fontPath eq "") {
 # Find display number.
 if ((@ARGV == 1) && ($ARGV[0] =~ /^:(\d+)$/)) {
     $displayNumber = $1;
-    if (!&CheckDisplayNumber($displayNumber)) {
-	die "A VNC server is already running as :$displayNumber\n";
-    }
 } else {
     &Usage();
 }
@@ -141,7 +138,7 @@ LoadConfig($vncSystemConfigMandatoryFile, 1);
 #
 
 # "mode=x11" is the same as no mode at all
-$sessionMode = lc(delete $config{'mode'} // 'x11');
+$sessionMode = exists($config{'mode'}) ? lc(delete $config{'mode'} // '') : 'x11';
 $sessionMode =~ s/^\s+|\s+$//g;
 if ($sessionMode ne 'x11' && $sessionMode ne 'wayland') {
   die "Invalid mode '$sessionMode', must be 'x11' or 'wayland'\n";
@@ -155,6 +152,9 @@ if ($sessionMode eq 'wayland') {
   # X-only options from the config files (dpi, ac, ...) are passed on;
   # Xvnc --wayland ignores them with a warning
 } else {
+  if (!&CheckDisplayNumber($displayNumber)) {
+    die "A VNC server is already running as :$displayNumber\n";
+  }
   &X11SanityCheck();
 }
 
@@ -369,7 +369,7 @@ sub LoadXSession {
     next if $line =~ /^\s*$/;
 
     if (!$found_group) {
-        next if $line != "[Desktop Entry]";
+        next if $line !~ /^\[Desktop Entry\]\s*$/;
         $found_group = 1;
         next;
     } else {
@@ -393,6 +393,14 @@ sub LoadXSession {
   }
 
   close(IN);
+
+  if ($sessionMode eq 'wayland') {
+    return if !$session{'Exec'};
+    if (my $tryexec = $session{'TryExec'}) {
+      return unless $tryexec =~ m|^/| ? -f $tryexec && -x $tryexec
+                                      : &InPath($tryexec);
+    }
+  }
 
   return %session;
 }
@@ -463,8 +471,7 @@ sub StartWaylandSession
     my $exec = $session{'Exec'};
 
     # Desktop entry field codes have no meaning here
-    $exec =~ s/%[fFuUdDnNickvm]//g;
-    $exec =~ s/%%/%/g;
+    $exec =~ s/%([%fFuUdDnNickvm])/$1 eq '%' ? '%' : ''/ge;
 
     push(@cmd, "@CMAKE_INSTALL_FULL_BINDIR@/Xvnc", "--wayland",
          ":$displayNumber");
@@ -502,8 +509,9 @@ sub StartWaylandSession
 sub InPath
 {
     my ($cmd) = @_;
-    for (split(/:/, $ENV{PATH})) {
-        return 1 if (-x "$_/$cmd");
+    for (split(/:/, $ENV{PATH}, -1)) {
+        my $path = ($_ || '.') . "/$cmd";
+        return 1 if (-f $path && -x $path);
     }
     return 0;
 }

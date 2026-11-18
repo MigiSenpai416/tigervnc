@@ -37,7 +37,7 @@ write("/usr/share/wayland-sessions/vnc-test.desktop",
       "Exec=/usr/local/bin/vnc-test-wayland-session\nType=Application\n")
 write("/usr/local/bin/vnc-test-wayland-session",
       "#!/bin/sh\nenv > \"$HOME/wayland-session.env\"\n"
-      "foot --title systemd-foot -W 70x14 &\n"
+      "if command -v foot >/dev/null; then foot --title systemd-foot -W 70x14 & fi\n"
       "xterm -geometry 50x8+20+20 -bg white -fg black &\n"
       "exec sleep infinity\n", 0o755)
 write("/usr/share/xsessions/vnc-test-x11.desktop",
@@ -73,6 +73,7 @@ def logind_session_types():
 
 
 def t_wayland_unit():
+    has_foot = not s.missing(['foot'])
     set_config("mode=wayland\nsession=vnc-test\nsecuritytypes=VncAuth\n"
                "localhost\n")
     rc, out = sh(["systemctl", "start", "vncserver@:1.service"], timeout=60)
@@ -89,13 +90,15 @@ def t_wayland_unit():
     while time.time() < end:
         time.sleep(1)
         c.refresh()
-        foot = find_colour_bbox(c, (0x24, 0x24, 0x24))
+        if has_foot:
+            foot = find_colour_bbox(c, (0x24, 0x24, 0x24))
         xterm = find_colour_bbox(c, (255, 255, 255), region=(0, 0, 400, 200))
-        if foot and xterm:
+        if xterm and (not has_foot or foot):
             break
     shot = c.screenshot(s.artifact("systemd-01-wayland-unit.png"))
     c.close()
-    ok = (rc == 0 and up and st.strip() == "active" and foot and xterm and
+    ok = (rc == 0 and up and st.strip() == "active" and xterm and
+          (not has_foot or foot) and
           any(x.get("Type") == "wayland" and x.get("Class") == "user"
               for x in tig) and
           senv.get("XDG_RUNTIME_DIR", "").startswith("/run/user/"))
@@ -130,20 +133,21 @@ def t_x11_unit():
 
 
 def t_stop():
-    sh(["systemctl", "stop", "vncserver@:1.service",
-        "vncserver@:2.service"], timeout=60)
+    units = ["vncserver@:1.service", "vncserver@:2.service"]
+    rc, _ = sh(["systemctl", "stop"] + units, timeout=60)
     time.sleep(2)
-    rc, st = sh(["systemctl", "is-active", "vncserver@:1.service"])
+    _, states = sh(["systemctl", "is-active"] + units)
+    states = states.splitlines()
     tig = [x for x in logind_session_types()
            if x.get("Service") == "tigervnc" and x.get("State") != "closing"]
-    return st.strip() in ("inactive", "failed") and not tig, \
-        "after stop: :1 %s, remaining tigervnc sessions %r" % (st.strip(),
-                                                               tig)
+    listeners = [port for port in (5901, 5902) if wait_tcp(port, timeout=1)]
+    return rc == 0 and states == ["inactive", "inactive"] and not tig and \
+        not listeners, "after stop: unit states %r, sessions %r, listeners %r" % (
+            states, tig, listeners)
 
 
 s.run("vncserver@:1.service, mode=wayland: Wayland session, logind "
-      "session Type=wayland", t_wayland_unit,
-      needs=['foot'])
+      "session Type=wayland", t_wayland_unit)
 s.run("vncserver@:2.service, no mode: X11 session, logind Type=x11",
       t_x11_unit)
 s.run("systemctl stop ends both sessions", t_stop)

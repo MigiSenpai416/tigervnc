@@ -119,10 +119,10 @@ def wait_tcp(port, host="127.0.0.1", timeout=20.0):
     return False
 
 
-def wait_file(path, timeout=20.0):
+def wait_file(path, timeout=20.0, allow_empty=False):
     end = time.time() + timeout
     while time.time() < end:
-        if os.path.exists(path) and os.path.getsize(path) > 0:
+        if os.path.exists(path) and (allow_empty or os.path.getsize(path) > 0):
             return True
         time.sleep(0.2)
     return False

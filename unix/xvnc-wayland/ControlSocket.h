@@ -52,7 +52,8 @@ namespace rfb { class VNCServerST; }
 
 class ControlSocket {
 public:
-  ControlSocket(const std::string& path, rfb::VNCServerST* server);
+  ControlSocket(const std::string& path, rfb::VNCServerST* server,
+                bool noClipboard);
   ~ControlSocket();
 
   int getFd() const { return fd; }
@@ -76,6 +77,7 @@ private:
 
   std::string path;
   rfb::VNCServerST* server;
+  bool noClipboard;
   int fd;
   std::map<int, std::string> watchers;   // fd -> partial input line
 };

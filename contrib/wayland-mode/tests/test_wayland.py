@@ -564,13 +564,45 @@ def t_inetd():
         size = (c.width, c.height)
         c.close()
     finally:
-        os.killpg(p.pid, 15)
+        if p.poll() is None:
+            p.terminate()
         p.wait(10)
     return size == (640, 480), "RFB over inetd stdin/stdout, %dx%d" % \
         size, [shot]
 
 
 s.run("-inetd (connection on stdin/stdout)", t_inetd)
+
+
+def t_parallel_inetd():
+    import subprocess
+    servers = []
+    peers = []
+    try:
+        for i in range(2):
+            a, b = socket.socketpair()
+            peers.append(a)
+            with b, open(s.artifact("logs/wayland-inetd-%d.log" % i), "wb") as log:
+                servers.append(subprocess.Popen(
+                    ["Xvnc", "--wayland", "-inetd", "-Xwayland=0",
+                     "-SecurityTypes", "VncAuth", "-rfbauth", passwd],
+                    stdin=b, stdout=b, stderr=log, env=base_env))
+        for peer in peers:
+            client = RFBClient(sock=peer, security="VncAuth", password=PASSWORD)
+            client.refresh()
+        return all(p.poll() is None for p in servers), \
+            "both viewers connected to independent implicit displays"
+    finally:
+        for peer in peers:
+            peer.close()
+        for p in servers:
+            if p.poll() is None:
+                p.terminate()
+            p.wait(10)
+
+
+s.run("concurrent -inetd connections select distinct Wayland sockets",
+      t_parallel_inetd)
 
 
 def start_small(num, extra, session, env=None):
@@ -605,29 +637,32 @@ def t_persist():
 
 
 def t_exit_with_session():
-    p = start_small(4, ["-ExitWithSession"], ["sh", "-c", "sleep 3"])
+    p = start_small(4, ["-ExitWithSession"],
+                    ["sh", "-c", 'sleep 3; if [ "$*" = "--x11 --wayland" ]; '
+                     'then exit 7; fi', "session", "--x11", "--wayland"])
     up = wait_tcp(5904, timeout=20)
     try:
         p.wait(20)
     except Exception:
         os.killpg(p.pid, 9)
         return False, "server still running 20 s after the session ended"
-    return up and p.returncode == 0, \
-        "-ExitWithSession: server exited with %s after the session" % \
+    return up and p.returncode == 7, \
+        "-ExitWithSession: server returned session status %s (expected 7)" % \
         p.returncode
 
 
 s.run("display persists after the session command exits (like Xvnc)",
       t_persist)
-s.run("-ExitWithSession stops the server with the session (used by "
-      "vncserver)", t_exit_with_session)
+s.run("session mode-like arguments and exit status are passed through",
+      t_exit_with_session)
 
 
 def t_depth16():
     p = start_small(5, ["-depth", "16"], ["foot", "-W", "40x10"])
     try:
         wait_tcp(5905, timeout=20)
-        c = RFBClient(port=5905, security="VncAuth", password=PASSWORD)
+        c = RFBClient(port=5905, security="VncAuth", password=PASSWORD,
+                      local_cursor=True)
         pf = c.server_pf
         end = time.time() + 15
         box = None
@@ -669,6 +704,34 @@ def t_ignored_x_options():
 
 s.run("X-only options (-dpi -ac -fp -noreset -pn) are ignored with a "
       "warning instead of refused", t_ignored_x_options)
+
+
+def t_shared_options():
+    p = start_small(15, ["-Xwayland=0", "-nevershared", "-noclipboard"],
+                    ["sleep", "30"])
+    env = dict(base_env, WAYLAND_DISPLAY="wayland-15")
+    try:
+        if not wait_file(os.path.join(runtime, "tigervnc-wayland-15.vncconfig"),
+                         timeout=20, allow_empty=True):
+            return False, "vncconfig socket did not start"
+        rc, shared = sh(["vncconfig", "-get", "NeverShared"], env=env)
+        before_rc, before = sh(["vncconfig", "-get", "SendCutText"], env=env)
+        set_rc, _ = sh(["vncconfig", "SendCutText=0"], env=env)
+        after_rc, after = sh(["vncconfig", "-get", "SendCutText"], env=env)
+        ok = (rc == 0 and shared.strip() == "on" and set_rc != 0 and
+              before_rc == after_rc == 0 and before == after)
+        return ok, "NeverShared=%s, clipboard change returned %s" % (
+            shared.strip(), set_rc)
+    finally:
+        if p.poll() is None:
+            p.terminate()
+        p.wait(10)
+
+
+s.run("Wayland honors -nevershared and locks clipboard options with "
+      "-noclipboard", t_shared_options, needs=["vncconfig"])
+
+
 def small_session(num):
     """Session that saves its environment, for starting apps in it."""
     envf = os.path.join(WORK, "session-%d.env" % num)
@@ -1047,7 +1110,8 @@ def t_x11_title_bars():
         glyphs = misc_fixed_glyphs()
         wait_tcp(5911, timeout=20)
         env = small_app_env(envf)
-        c = RFBClient(port=5911, security="VncAuth", password=PASSWORD)
+        c = RFBClient(port=5911, security="VncAuth", password=PASSWORD,
+                      local_cursor=True)
         # sh: bash's prompt would set its own title
         xt = subprocess.Popen(["xterm", "-bg", "white", "-T", "Title Test 42",
                                "-geometry", "40x8+100+100", "-e", "sh"],

@@ -14,6 +14,7 @@ import glob
 import json
 import os
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -21,7 +22,8 @@ from harness import Suite, wait_tcp, wait_file, sh, make_vnc_passwd
 from rfbclient import RFBClient
 
 PASSWORD = "nested-secret"
-WORK = "/tmp/nestedtest"
+_work = tempfile.TemporaryDirectory(prefix="tigervnc-nested-")
+WORK = _work.name
 BG = (0x33, 0x66, 0xaa)          # sway output background in sway.cfg
 FOOT_BG = (0x24, 0x24, 0x24)     # foot's default background
 
@@ -30,7 +32,6 @@ s = Suite("nested")
 _gone = s.missing(["sway", "swaymsg", "foot"])
 if _gone:
     s.skip_all("needs %s, not installed on this distro" % ", ".join(_gone))
-os.makedirs(WORK, exist_ok=True)
 passwd = os.path.join(WORK, "passwd")
 make_vnc_passwd(passwd, PASSWORD)
 

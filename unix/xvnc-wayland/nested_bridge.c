@@ -138,16 +138,6 @@ static void offer_unref(struct offer* o)
   free(o);
 }
 
-static void mark_dead(struct nested_bridge* b)
-{
-  b->dead = true;
-  /* The fd is level triggered; stop watching it or we would spin */
-  if (b->fd_source) {
-    wl_event_source_remove(b->fd_source);
-    b->fd_source = NULL;
-  }
-}
-
 static void flush(struct nested_bridge* b)
 {
   if (b->dpy && !b->dead)
@@ -216,6 +206,35 @@ bool nested_bridge_is_primary_source(struct wlr_primary_selection_source* s)
   return s && s->impl == &host_primary_impl;
 }
 
+static void clear_host_selection(struct nested_bridge* b, int which)
+{
+  struct wlr_seat* seat = b->host_seat;
+  if (which == SEL_CLIPBOARD && nested_bridge_is_source(seat->selection_source)) {
+    struct host_source* hs = wl_container_of(seat->selection_source, hs, u.data);
+    if (hs->b == b)
+      wlr_seat_set_selection(seat, NULL, wl_display_next_serial(b->host_display));
+  } else if (which == SEL_PRIMARY &&
+             nested_bridge_is_primary_source(seat->primary_selection_source)) {
+    struct host_source* hs =
+      wl_container_of(seat->primary_selection_source, hs, u.primary);
+    if (hs->b == b)
+      wlr_seat_set_primary_selection(seat, NULL,
+                                     wl_display_next_serial(b->host_display));
+  }
+}
+
+static void mark_dead(struct nested_bridge* b)
+{
+  b->dead = true;
+  /* The fd is level triggered; stop watching it or we would spin */
+  if (b->fd_source) {
+    wl_event_source_remove(b->fd_source);
+    b->fd_source = NULL;
+  }
+  clear_host_selection(b, SEL_CLIPBOARD);
+  clear_host_selection(b, SEL_PRIMARY);
+}
+
 static void copy_mime_types(struct wl_array* dst, struct wl_array* src)
 {
   char** m;
@@ -247,8 +266,9 @@ static void nested_selection(struct nested_bridge* b, int which,
   offer_unref(b->current[which]);
   b->current[which] = o;
 
-  /* Nested selection cleared, or it is our own copy of ours: nothing to
-   * mirror (losing a selection doesn't clear the other side) */
+  if (!proxy)
+    clear_host_selection(b, which);
+  /* No offer, or it is our own copy */
   if (!o || o->own)
     return;
 
@@ -349,13 +369,15 @@ static void source_send(void* data, struct zwlr_data_control_source_v1* src,
                         const char* mime, int32_t fd)
 {
   struct nested_bridge* b = data;
-  bool primary = src == b->own_source[SEL_PRIMARY];
+  struct wlr_seat* seat = b->host_seat;
 
-  if (primary && b->host_seat->primary_selection_source)
-    wlr_primary_selection_source_send(b->host_seat->primary_selection_source,
-                                      mime, fd);
-  else if (!primary && b->host_seat->selection_source)
-    wlr_data_source_send(b->host_seat->selection_source, mime, fd);
+  /* A request for a replaced offer must not use the current selection */
+  if (src == b->own_source[SEL_PRIMARY] && seat->primary_selection_source &&
+      !nested_bridge_is_primary_source(seat->primary_selection_source))
+    wlr_primary_selection_source_send(seat->primary_selection_source, mime, fd);
+  else if (src == b->own_source[SEL_CLIPBOARD] && seat->selection_source &&
+           !nested_bridge_is_source(seat->selection_source))
+    wlr_data_source_send(seat->selection_source, mime, fd);
   else
     close(fd);
 }
@@ -550,36 +572,12 @@ bool nested_bridge_active(struct nested_bridge* b)
   return b && !b->dead;
 }
 
-/* A host source outlives the bridge if it is still our seat's
- * selection; it then offers nothing (requests get an empty pipe) */
-static void detach_host_source(struct host_source* hs)
-{
-  hs->b = NULL;
-  if (hs->offer && hs->offer->proxy) {
-    zwlr_data_control_offer_v1_destroy(hs->offer->proxy);
-    hs->offer->proxy = NULL;
-  }
-}
-
 void nested_bridge_destroy(struct nested_bridge* b)
 {
   if (!b)
     return;
 
-  /* Host sources that still point at us must not touch us any more */
-  if (nested_bridge_is_source(b->host_seat->selection_source)) {
-    struct host_source* hs = wl_container_of(b->host_seat->selection_source,
-                                             hs, u.data);
-    detach_host_source(hs);
-  }
-  if (nested_bridge_is_primary_source(b->host_seat->primary_selection_source)) {
-    struct host_source* hs =
-      wl_container_of(b->host_seat->primary_selection_source, hs, u.primary);
-    detach_host_source(hs);
-  }
-
-  if (b->fd_source)
-    wl_event_source_remove(b->fd_source);
+  mark_dead(b);
   offer_unref(b->pending_offer);
   for (int i = 0; i < 2; i++) {
     offer_unref(b->current[i]);

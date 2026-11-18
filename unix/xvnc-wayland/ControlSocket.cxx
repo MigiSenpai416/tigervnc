@@ -45,8 +45,8 @@
 static core::LogWriter vlog("ControlSocket");
 
 ControlSocket::ControlSocket(const std::string& path_,
-                             rfb::VNCServerST* server_)
-  : path(path_), server(server_), fd(-1)
+                             rfb::VNCServerST* server_, bool noClipboard_)
+  : path(path_), server(server_), noClipboard(noClipboard_), fd(-1)
 {
   struct sockaddr_un addr;
 
@@ -182,6 +182,9 @@ std::string ControlSocket::handle(const std::string& request)
     if (eq == std::string::npos)
       return "ERR " + std::string(_("Invalid parameter syntax")) + "\n";
     std::string name = arg.substr(0, eq), value = arg.substr(eq + 1);
+    if (noClipboard && (strcasecmp(name.c_str(), "SendCutText") == 0 ||
+                        strcasecmp(name.c_str(), "AcceptCutText") == 0))
+      return "ERR " + std::string(_("Clipboard settings are locked")) + "\n";
     bool allowed = false;
     for (const char* a : allowOverride)
       if (strcasecmp(a, name.c_str()) == 0)

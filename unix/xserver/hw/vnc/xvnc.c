@@ -1266,7 +1266,7 @@ vncSelectMode(int *argc, char *argv[])
     int i, j;
     int wayland = 0, x11 = 0;
 
-    for (i = 1; i < *argc; i++) {
+    for (i = 1; i < *argc && strcmp(argv[i], "--") != 0; i++) {
         if (strcmp(argv[i], "--wayland") == 0)
             wayland = 1;
         else if (strcmp(argv[i], "--x11") == 0)
@@ -1282,12 +1282,14 @@ vncSelectMode(int *argc, char *argv[])
         exit(1);
     }
 
-    for (i = 1, j = 1; i < *argc; i++) {
+    for (i = 1, j = 1; i < *argc && strcmp(argv[i], "--") != 0; i++) {
         if (strcmp(argv[i], "--wayland") == 0 ||
             strcmp(argv[i], "--x11") == 0)
             continue;
         argv[j++] = argv[i];
     }
+    for (; i < *argc; i++)
+        argv[j++] = argv[i];
     argv[j] = NULL;
     *argc = j;
 

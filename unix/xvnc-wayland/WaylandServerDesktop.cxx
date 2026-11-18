@@ -31,6 +31,7 @@
 #include <core/LogWriter.h>
 #include <core/Region.h>
 #include <core/string.h>
+#include <core/time.h>
 #include "i18n.h"
 
 #include <rfb/PixelFormat.h>
@@ -100,6 +101,7 @@ WaylandServerDesktop::WaylandServerDesktop(int width, int height,
 WaylandServerDesktop::~WaylandServerDesktop()
 {
   // The server must have dropped the pixel buffer already
+  server = nullptr;
   delete pb;
   wvnc_compositor_destroy(comp);
 }
@@ -142,6 +144,7 @@ void WaylandServerDesktop::init(rfb::VNCServer* vs)
   server->setPixelBuffer(pb);
   // The default layout is a single screen covering the framebuffer
   wvnc_set_screens(comp, nullptr, 0);
+  wvnc_sync_cursor(comp);
   // Without a known LED state the server ignores lock keys and skips
   // its NumLock/CapsLock synchronisation, so report it from the start
   wvnc_sync_leds(comp);
@@ -189,7 +192,7 @@ void WaylandServerDesktop::queryConnection(network::Socket* sock,
 
   pendingQuery = sock;
   pendingQueryId = id;
-  queryConnectTimer.start(queryConnectTimeout * 1000);
+  queryConnectTimer.start(core::secsToMillis(queryConnectTimeout));
 }
 
 void WaylandServerDesktop::approveConnection(uint32_t id, bool accept,
@@ -270,6 +273,7 @@ void WaylandServerDesktop::keyEvent(uint32_t keysym, uint32_t keycode,
 void WaylandServerDesktop::pointerEvent(const core::Point& pos,
                                         uint16_t buttonMask)
 {
+  server->setCursorPos(pos, false);
   wvnc_pointer_event(comp, pos.x, pos.y, buttonMask);
 }
 

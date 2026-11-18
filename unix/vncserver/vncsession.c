@@ -19,6 +19,7 @@
 
 #include <config.h>
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -214,13 +215,15 @@ run_pam(int *pamret, const char *username, const char *display)
     }
 
 #ifdef PAM_XDISPLAY
-    /* Let PAM modules use this to tag the session as a graphical one */
-    *pamret = pam_set_item(pamh, PAM_XDISPLAY, display);
-    /* Note: PAM_XDISPLAY is only supported by modern versions of PAM */
-    if (*pamret != PAM_BAD_ITEM && *pamret != PAM_SUCCESS) {
-        syslog(LOG_CRIT, "pam_set_item(PAM_XDISPLAY) failed: %d (%s)",
-               *pamret, pam_strerror(pamh, *pamret));
-        return pamh;
+    if (display != NULL) {
+        /* Let PAM modules use this to tag the session as a graphical one */
+        *pamret = pam_set_item(pamh, PAM_XDISPLAY, display);
+        /* Note: PAM_XDISPLAY is only supported by modern versions of PAM */
+        if (*pamret != PAM_BAD_ITEM && *pamret != PAM_SUCCESS) {
+            syslog(LOG_CRIT, "pam_set_item(PAM_XDISPLAY) failed: %d (%s)",
+                   *pamret, pam_strerror(pamh, *pamret));
+            return pamh;
+        }
     }
 #endif
 
@@ -371,45 +374,42 @@ enum session_mode { MODE_UNSET = 0, MODE_X11, MODE_WAYLAND, MODE_INVALID };
 static enum session_mode
 read_mode(FILE *f, enum session_mode mode)
 {
-    char line[1024];
+    char *line = NULL;
+    size_t capacity = 0;
 
-    while (fgets(line, sizeof(line), f) != NULL) {
+    while (getline(&line, &capacity, f) >= 0) {
         char *p, *end;
 
-        if (line[0] == '#')
-            continue;
-
         p = line;
-        while (*p == ' ' || *p == '\t')
+        while (isspace((unsigned char)*p))
             p++;
         if (strncasecmp(p, "mode", 4) != 0)
             continue;
         p += 4;
-        while (*p == ' ' || *p == '\t')
-            p++;
-        if (*p != '=')
+        if (*p != '\0' && *p != '=' && !isspace((unsigned char)*p))
             continue;
+        while (isspace((unsigned char)*p))
+            p++;
+        if (*p != '=') {
+            mode = MODE_INVALID;
+            continue;
+        }
         p++;
-        while (*p == ' ' || *p == '\t')
+        while (isspace((unsigned char)*p))
             p++;
         end = p + strlen(p);
-        while (end > p && (end[-1] == '\n' || end[-1] == '\r' ||
-                           end[-1] == ' ' || end[-1] == '\t'))
+        while (end > p && isspace((unsigned char)end[-1]))
             *--end = '\0';
 
         if (strcasecmp(p, "wayland") == 0)
             mode = MODE_WAYLAND;
         else if (strcasecmp(p, "x11") == 0)
             mode = MODE_X11;
-        else {
-            /* Same rule as vncserver: the last value counts and must be
-               "x11" or "wayland" */
-            syslog(LOG_CRIT, "Invalid mode \"%s\", must be \"x11\" or "
-                   "\"wayland\"", p);
+        else
             mode = MODE_INVALID;
-        }
     }
 
+    free(line);
     return mode;
 }
 
@@ -451,24 +451,36 @@ read_user_mode(const struct passwd *pwent, enum session_mode mode)
     }
 
     if (pid == 0) {
-        char path[PATH_MAX];
+        char path[PATH_MAX], legacy[PATH_MAX];
+        const char *xdgconfig;
         struct stat st;
+        int dirlen;
         enum session_mode user_mode = MODE_UNSET;
 
         close(fds[0]);
         switch_user(pwent->pw_name, pwent->pw_uid, pwent->pw_gid);
 
-        /* Same lookup as vncserver: ~/.config/tigervnc, else ~/.vnc */
-        snprintf(path, sizeof(path), "%s/.config/tigervnc", pwent->pw_dir);
-        if (stat(path, &st) != 0) {
-            snprintf(path, sizeof(path), "%s/.vnc", pwent->pw_dir);
-            if (stat(path, &st) != 0)
-                snprintf(path, sizeof(path), "%s/.config/tigervnc",
-                         pwent->pw_dir);
+        /* Use the same config directory as vncserver */
+        xdgconfig = getenv("XDG_CONFIG_HOME");
+        if (xdgconfig != NULL && xdgconfig[0] == '/')
+            dirlen = snprintf(path, sizeof(path), "%s/tigervnc", xdgconfig);
+        else
+            dirlen = snprintf(path, sizeof(path), "%s/.config/tigervnc",
+                              pwent->pw_dir);
+        if (dirlen < 0 || (size_t)dirlen >= sizeof(path) ||
+            stat(path, &st) != 0) {
+            int legacylen = snprintf(legacy, sizeof(legacy), "%s/.vnc",
+                                     pwent->pw_dir);
+            if (legacylen >= 0 && (size_t)legacylen < sizeof(legacy) &&
+                stat(legacy, &st) == 0) {
+                strcpy(path, legacy);
+                dirlen = legacylen;
+            }
         }
-        strncat(path, "/config", sizeof(path) - strlen(path) - 1);
-
-        user_mode = read_mode_path(path, MODE_UNSET);
+        if (dirlen >= 0 && (size_t)dirlen + sizeof("/config") <= sizeof(path)) {
+            strcpy(path + dirlen, "/config");
+            user_mode = read_mode_path(path, MODE_UNSET);
+        }
         result = (char)user_mode;
         if (write(fds[1], &result, 1) != 1)
             _exit(EX_OSERR);
@@ -821,7 +833,8 @@ main(int argc, char **argv)
 
     /* Init PAM */
     int pamret;
-    pam_handle_t *pamh = run_pam(&pamret, username, display);
+    pam_handle_t *pamh = run_pam(&pamret, username,
+                                 mode == MODE_X11 ? display : NULL);
     if (!pamh) {
         return EX_OSERR;
     }
@@ -861,6 +874,7 @@ main(int argc, char **argv)
     if (forking)
         finish_daemon();
 
+    int exit_status = 0;
     while (1) {
         int status;
         pid_t gotpid = waitpid(script, &status, 0);
@@ -872,6 +886,8 @@ main(int argc, char **argv)
             continue;
         }
         if (WIFEXITED(status)) {
+            if (mode == MODE_WAYLAND)
+                exit_status = WEXITSTATUS(status);
             if (WEXITSTATUS(status) != 0) {
                 syslog(LOG_WARNING,
                         "vncsession: vncserver exited with status=%d",
@@ -880,6 +896,8 @@ main(int argc, char **argv)
             break;
         }
         else if (WIFSIGNALED(status)) {
+            if (mode == MODE_WAYLAND)
+                exit_status = 128 + WTERMSIG(status);
             syslog(LOG_WARNING,
                     "vncsession: vncserver was terminated by signal %d",
                     WTERMSIG(status));
@@ -891,5 +909,5 @@ main(int argc, char **argv)
 
     stop_pam(pamh, pamret);
 
-    return 0;
+    return exit_status;
 }
