@@ -59,7 +59,7 @@ FdOutStream::FdOutStream(int fd_)
 #endif
   fd(fd_)
 {
-  gettimeofday(&lastWrite, nullptr);
+  lastWrite = core::Clock::now();
 }
 
 FdOutStream::~FdOutStream()
@@ -68,7 +68,7 @@ FdOutStream::~FdOutStream()
 
 unsigned FdOutStream::getIdleTime()
 {
-  return core::msSince(&lastWrite);
+  return core::msSince(lastWrite);
 }
 
 void FdOutStream::cork(bool enable)
@@ -136,7 +136,7 @@ size_t FdOutStream::writeFd(const uint8_t* data, size_t length)
   if (n < 0)
     throw core::socket_error("write", errorNumber);
 
-  gettimeofday(&lastWrite, nullptr);
+  lastWrite = core::Clock::now();
 
   return n;
 }

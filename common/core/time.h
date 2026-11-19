@@ -26,9 +26,11 @@
 
 #include <limits.h>
 
-struct timeval;
+#include <chrono>
 
 namespace core {
+
+  using Clock = std::chrono::steady_clock;
 
   // secsToMillis() turns seconds into milliseconds, capping the value so it
   //   can't wrap round and become -ve
@@ -36,23 +38,14 @@ namespace core {
     return (secs < 0 || secs > (INT_MAX/1000) ? INT_MAX : secs * 1000);
   }
 
-  // Returns time elapsed between two moments in milliseconds.
-  unsigned msBetween(const struct timeval *first,
-                     const struct timeval *second);
+  // Returns elapsed milliseconds, rounded up and capped at UINT_MAX.
+  unsigned msBetween(Clock::time_point first, Clock::time_point second);
 
   // Returns time elapsed since given moment in milliseconds.
-  unsigned msSince(const struct timeval *then);
+  unsigned msSince(Clock::time_point then);
 
   // Returns time until the given moment in milliseconds.
-  unsigned msUntil(const struct timeval *then);
-
-  // Returns true if first happened before seconds
-  bool isBefore(const struct timeval *first,
-                const struct timeval *second);
-
-  // Returns a new timeval a specified number of milliseconds later than
-  // the given timeval
-  struct timeval addMillis(struct timeval inTime, int millis);
+  unsigned msUntil(Clock::time_point then);
 }
 
 #endif

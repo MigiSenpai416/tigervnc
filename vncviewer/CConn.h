@@ -22,6 +22,8 @@
 
 #include <FL/Fl.H>
 
+#include <core/time.h>
+
 #include <rfb/CConnection.h>
 
 #include "UserDialog.h"
@@ -110,7 +112,7 @@ private:
 
   int lastServerEncoding;
 
-  struct timeval updateStartTime;
+  core::Clock::time_point updateStartTime;
   size_t updateStartPos;
   unsigned long long bpsEstimate;
 

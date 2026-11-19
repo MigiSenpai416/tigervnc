@@ -27,6 +27,8 @@
 #ifndef __POLLINGSCHEDULER_H__
 #define __POLLINGSCHEDULER_H__
 
+#include <stdint.h>
+
 #include <x0vncserver/TimeMillis.h>
 
 class PollingScheduler {
@@ -75,25 +77,25 @@ protected:
   // These are for measuring sleep time in current pass.
   TimeMillis m_sleepStarted;
   bool m_sleeping;
-  int m_sleptThisPass;
+  int64_t m_sleptThisPass;
 
   // Ring buffer for tracking past timing errors.
   int m_errors[8];
-  int m_errorSum;
-  int m_errorAbsSum;
+  int64_t m_errorSum;
+  int64_t m_errorAbsSum;
 
   // Ring buffer for tracking total pass durations (work + sleep).
   int m_durations[8];
-  int m_durationSum;
+  int64_t m_durationSum;
 
   // Ring buffer for tracking past sleep times.
-  int m_slept[8];
-  int m_sleptSum;
+  int64_t m_slept[8];
+  int64_t m_sleptSum;
 
   // Indexer for all ring buffers.
   int m_idx;
 
-  // Pass counter.
+  // Pass counter, capped once all estimates are active.
   int m_count;
 };
 

@@ -21,68 +21,34 @@
 #include <config.h>
 #endif
 
-#include <stddef.h>
-#include <sys/time.h>
+#include <time.h>
 
 #include <core/time.h>
 
+static_assert(sizeof(time_t) >= 8, "TigerVNC requires 64-bit time_t");
+
 namespace core {
 
-  unsigned msBetween(const struct timeval *first,
-                     const struct timeval *second)
+  unsigned msBetween(Clock::time_point first, Clock::time_point second)
   {
-    unsigned udiff;
-
-    if (isBefore(second, first))
+    if (second <= first)
       return 0;
 
-    udiff = (second->tv_sec - first->tv_sec) * 1000000 +
-            (second->tv_usec - first->tv_usec);
-
-    return (udiff + 999) / 1000;
+    auto elapsed = second - first;
+    auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed);
+    if (millis < elapsed)
+      ++millis;
+    return millis.count() > UINT_MAX ? UINT_MAX : millis.count();
   }
 
-  unsigned msSince(const struct timeval *then)
+  unsigned msSince(Clock::time_point then)
   {
-    struct timeval now;
-
-    gettimeofday(&now, nullptr);
-
-    return msBetween(then, &now);
+    return msBetween(then, Clock::now());
   }
 
-  unsigned msUntil(const struct timeval *then)
+  unsigned msUntil(Clock::time_point then)
   {
-    struct timeval now;
-
-    gettimeofday(&now, nullptr);
-
-    return msBetween(&now, then);
-  }
-
-  bool isBefore(const struct timeval *first,
-                const struct timeval *second)
-  {
-    if (first->tv_sec < second->tv_sec)
-      return true;
-    if (first->tv_sec > second->tv_sec)
-      return false;
-    if (first->tv_usec < second->tv_usec)
-      return true;
-    return false;
-  }
-
-  struct timeval addMillis(struct timeval inTime, int millis)
-  {
-    int secs = millis / 1000;
-    millis = millis % 1000;
-    inTime.tv_sec += secs;
-    inTime.tv_usec += millis * 1000;
-    if (inTime.tv_usec >= 1000000) {
-      inTime.tv_sec++;
-      inTime.tv_usec -= 1000000;
-    }
-    return inTime;
+    return msBetween(Clock::now(), then);
   }
 
 }

@@ -81,7 +81,7 @@ void GestureHandler::handleTouchBegin(int id, double x, double y)
   // Did it take too long between touches that we should no longer
   // consider this a single gesture?
   if ((tracked.size() > 0) &&
-      (core::msSince(&tracked.begin()->second.started) > GH_MULTITOUCH_TIMEOUT)) {
+      (core::msSince(tracked.begin()->second.started) > GH_MULTITOUCH_TIMEOUT)) {
     state = GH_NOGESTURE;
     ignored.insert(id);
     return;
@@ -95,7 +95,7 @@ void GestureHandler::handleTouchBegin(int id, double x, double y)
     return;
   }
 
-  gettimeofday(&ght.started, nullptr);
+  ght.started = core::Clock::now();
   ght.active = true;
   ght.lastX = ght.firstX = x;
   ght.lastY = ght.firstY = y;
@@ -238,7 +238,7 @@ void GestureHandler::handleTouchEnd(int id)
     longpressTimer.stop();
 
     if (!waitingRelease) {
-      gettimeofday(&releaseStart, nullptr);
+      releaseStart = core::Clock::now();
       waitingRelease = true;
 
       // Can't be a tap that requires more touches than we current have
@@ -257,12 +257,12 @@ void GestureHandler::handleTouchEnd(int id)
   // Waiting for all touches to release? (i.e. some tap)
   if (waitingRelease) {
     // Were all touches released at roughly the same time?
-    if (core::msSince(&releaseStart) > GH_MULTITOUCH_TIMEOUT)
+    if (core::msSince(releaseStart) > GH_MULTITOUCH_TIMEOUT)
       state = GH_NOGESTURE;
 
     // Did too long time pass between press and release?
     for (iter = tracked.begin(); iter != tracked.end(); ++iter) {
-      if (core::msSince(&iter->second.started) > GH_TAP_TIMEOUT) {
+      if (core::msSince(iter->second.started) > GH_TAP_TIMEOUT) {
         state = GH_NOGESTURE;
         break;
       }

@@ -38,7 +38,8 @@
 #endif
 
 #include <assert.h>
-#include <string.h>
+#include <inttypes.h>
+#include <algorithm>
 #include <sys/time.h>
 
 #ifdef __linux__
@@ -86,11 +87,11 @@ Congestion::Congestion() :
     baseRTT(-1), congWindow(INITIAL_WINDOW), inSlowStart(true),
     safeBaseRTT(-1), measurements(0), minRTT(-1), minCongestedRTT(-1)
 {
-  gettimeofday(&lastUpdate, nullptr);
-  gettimeofday(&lastSent, nullptr);
-  memset(&lastPong, 0, sizeof(lastPong));
-  gettimeofday(&lastPongArrival, nullptr);
-  gettimeofday(&lastAdjustment, nullptr);
+  lastUpdate = core::Clock::now();
+  lastSent = core::Clock::now();
+  lastPong = {};
+  lastPongArrival = core::Clock::now();
+  lastAdjustment = core::Clock::now();
 }
 
 Congestion::~Congestion()
@@ -99,10 +100,10 @@ Congestion::~Congestion()
 
 void Congestion::updatePosition(unsigned pos)
 {
-  struct timeval now;
-  unsigned idle, delta, consumed;
+  unsigned idle, delta;
+  uint64_t consumed;
 
-  gettimeofday(&now, nullptr);
+  auto now = core::Clock::now();
 
   delta = pos - lastPosition;
   if ((delta > 0) || (extraBuffer > 0))
@@ -111,8 +112,8 @@ void Congestion::updatePosition(unsigned pos)
   // Idle for too long?
   // We use a very crude RTO calculation in order to keep things simple
   // FIXME: should implement RFC 2861
-  idle = core::msBetween(&lastSent, &now);
-  if (idle > 100 && idle > baseRTT*2) {
+  idle = core::msBetween(lastSent, now);
+  if (idle > 100 && idle > (uint64_t)baseRTT * 2) {
 
 #ifdef CONGESTION_DEBUG
     vlog.debug("Connection idle for %d ms, resetting congestion control",
@@ -124,7 +125,7 @@ void Congestion::updatePosition(unsigned pos)
       congWindow = INITIAL_WINDOW;
     baseRTT = -1;
     measurements = 0;
-    gettimeofday(&lastAdjustment, nullptr);
+    lastAdjustment = core::Clock::now();
     minRTT = minCongestedRTT = -1;
     inSlowStart = true;
   }
@@ -135,7 +136,7 @@ void Congestion::updatePosition(unsigned pos)
   // (we cannot do this until we have a RTT measurement though)
   if (baseRTT != (unsigned)-1) {
     extraBuffer += delta;
-    consumed = core::msBetween(&lastUpdate, &now) * congWindow / baseRTT;
+    consumed = (uint64_t)core::msBetween(lastUpdate, now) * congWindow / baseRTT;
     if (extraBuffer < consumed)
       extraBuffer = 0;
     else
@@ -148,11 +149,9 @@ void Congestion::updatePosition(unsigned pos)
 
 void Congestion::sentPing()
 {
-  struct RTTInfo rttInfo;
+  struct RTTInfo rttInfo = {};
 
-  memset(&rttInfo, 0, sizeof(struct RTTInfo));
-
-  gettimeofday(&rttInfo.tv, nullptr);
+  rttInfo.sent = core::Clock::now();
   rttInfo.pos = lastPosition;
   rttInfo.extra = getExtraBuffer();
   rttInfo.congested = isCongested();
@@ -162,14 +161,14 @@ void Congestion::sentPing()
 
 void Congestion::gotPong()
 {
-  struct timeval now;
   struct RTTInfo rttInfo;
-  unsigned rtt, delay;
+  unsigned rtt;
+  uint64_t delay;
 
   if (pings.empty())
     return;
 
-  gettimeofday(&now, nullptr);
+  auto now = core::Clock::now();
 
   rttInfo = pings.front();
   pings.pop_front();
@@ -177,7 +176,7 @@ void Congestion::gotPong()
   lastPong = rttInfo;
   lastPongArrival = now;
 
-  rtt = core::msBetween(&rttInfo.tv, &now);
+  rtt = core::msBetween(rttInfo.sent, now);
   if (rtt < 1)
     rtt = 1;
 
@@ -187,11 +186,11 @@ void Congestion::gotPong()
 
   // Pings sent before the last adjustment aren't interesting as they
   // aren't a measurement of the current congestion window
-  if (core::isBefore(&rttInfo.tv, &lastAdjustment))
+  if (rttInfo.sent < lastAdjustment)
     return;
 
   // Estimate added delay because of overtaxed buffers (see above)
-  delay = rttInfo.extra * baseRTT / congWindow;
+  delay = (uint64_t)rttInfo.extra * baseRTT / congWindow;
   if (delay < rtt)
     rtt -= delay;
   else
@@ -235,8 +234,8 @@ int Congestion::getUncongestedETA()
   unsigned targetAcked;
 
   const struct RTTInfo* prevPing;
-  unsigned eta, elapsed;
-  unsigned etaNext, delay;
+  unsigned elapsed;
+  uint64_t eta, etaNext, delay;
 
   std::list<struct RTTInfo>::const_iterator iter;
 
@@ -252,7 +251,7 @@ int Congestion::getUncongestedETA()
 
   prevPing = &lastPong;
   eta = 0;
-  elapsed = core::msSince(&lastPongArrival);
+  elapsed = core::msSince(lastPongArrival);
 
   // Walk the ping queue and figure out which one we are waiting for to
   // get to an uncongested state
@@ -264,18 +263,18 @@ int Congestion::getUncongestedETA()
     // state then we have to estimate the final bit by pretending that
     // we had a ping just after the last position update.
     if (iter == pings.end()) {
-      curPing.tv = lastUpdate;
+      curPing.sent = lastUpdate;
       curPing.pos = lastPosition;
       curPing.extra = extraBuffer;
     } else {
       curPing = *iter;
     }
 
-    etaNext = core::msBetween(&prevPing->tv, &curPing.tv);
+    etaNext = core::msBetween(prevPing->sent, curPing.sent);
     // Compensate for buffering delays
-    delay = curPing.extra * baseRTT / congWindow;
+    delay = (uint64_t)curPing.extra * baseRTT / congWindow;
     etaNext += delay;
-    delay = prevPing->extra * baseRTT / congWindow;
+    delay = (uint64_t)prevPing->extra * baseRTT / congWindow;
     if (delay >= etaNext)
       etaNext = 0;
     else
@@ -283,11 +282,13 @@ int Congestion::getUncongestedETA()
 
     // Found it?
     if (isAfter(curPing.pos, targetAcked)) {
-      eta += etaNext * (curPing.pos - targetAcked) / (curPing.pos - prevPing->pos);
+      unsigned span = curPing.pos - prevPing->pos;
+      unsigned remaining = curPing.pos - targetAcked;
+      eta += etaNext / span * remaining +
+             etaNext % span * remaining / span;
       if (elapsed > eta)
         return 0;
-      else
-        return eta - elapsed;
+      return std::min<uint64_t>(eta - elapsed, INT_MAX);
     }
 
     assert(iter != pings.end());
@@ -333,8 +334,8 @@ void Congestion::debugTrace(const char* filename, int fd)
         (ioctl(fd, SIOCOUTQ, &buffered) == 0)) {
       struct timeval now;
       gettimeofday(&now, nullptr);
-      fprintf(f, "%u.%06u,%u,%u,%u,%u\n",
-              (unsigned)now.tv_sec, (unsigned)now.tv_usec,
+      fprintf(f, "%" PRIdMAX ".%06u,%u,%u,%u,%u\n",
+              (intmax_t)now.tv_sec, (unsigned)now.tv_usec,
               congWindow, info.tcpi_snd_cwnd * info.tcpi_snd_mss,
               getInFlight(), buffered);
     }
@@ -347,13 +348,13 @@ void Congestion::debugTrace(const char* filename, int fd)
 unsigned Congestion::getExtraBuffer()
 {
   unsigned elapsed;
-  unsigned consumed;
+  uint64_t consumed;
 
   if (baseRTT == (unsigned)-1)
     return 0;
 
-  elapsed = core::msSince(&lastUpdate);
-  consumed = elapsed * congWindow / baseRTT;
+  elapsed = core::msSince(lastUpdate);
+  consumed = (uint64_t)elapsed * congWindow / baseRTT;
 
   if (consumed >= extraBuffer)
     return 0;
@@ -364,7 +365,8 @@ unsigned Congestion::getExtraBuffer()
 unsigned Congestion::getInFlight()
 {
   struct RTTInfo nextPong;
-  unsigned etaNext, delay, elapsed, acked;
+  unsigned elapsed, acked;
+  uint64_t etaNext, delay;
 
   // Simple case?
   if (lastPosition == lastPong.pos)
@@ -381,7 +383,7 @@ unsigned Congestion::getInFlight()
   // by pretending that we had a ping just after the last position
   // update.
   if (pings.empty()) {
-    nextPong.tv = lastUpdate;
+    nextPong.sent = lastUpdate;
     nextPong.pos = lastPosition;
     nextPong.extra = extraBuffer;
   } else {
@@ -392,17 +394,17 @@ unsigned Congestion::getInFlight()
   // completely. Look at the next ping that should arrive and figure
   // out how far behind it should be and interpolate the positions.
 
-  etaNext = core::msBetween(&lastPong.tv, &nextPong.tv);
+  etaNext = core::msBetween(lastPong.sent, nextPong.sent);
   // Compensate for buffering delays
-  delay = nextPong.extra * baseRTT / congWindow;
+  delay = (uint64_t)nextPong.extra * baseRTT / congWindow;
   etaNext += delay;
-  delay = lastPong.extra * baseRTT / congWindow;
+  delay = (uint64_t)lastPong.extra * baseRTT / congWindow;
   if (delay >= etaNext)
     etaNext = 0;
   else
     etaNext -= delay;
 
-  elapsed = core::msSince(&lastPongArrival);
+  elapsed = core::msSince(lastPongArrival);
 
   // The pong should be here any second. Be optimistic and assume
   // we can already use its value.
@@ -410,7 +412,7 @@ unsigned Congestion::getInFlight()
     acked = nextPong.pos;
   else {
     acked = lastPong.pos;
-    acked += (nextPong.pos - lastPong.pos) * elapsed / etaNext;
+    acked += (uint64_t)(nextPong.pos - lastPong.pos) * elapsed / etaNext;
   }
 
   return lastPosition - acked;
@@ -440,7 +442,7 @@ void Congestion::updateCongestion()
 #ifdef CONGESTION_DEBUG
     vlog.debug("Latency spike! Backing off...");
 #endif
-    congWindow = congWindow * baseRTT / minRTT;
+    congWindow = (uint64_t)congWindow * baseRTT / minRTT;
     inSlowStart = false;
   }
 
@@ -451,7 +453,7 @@ void Congestion::updateCongestion()
       // If we see an increased latency then we assume we've hit the
       // limit and it's time to leave slow start and switch to
       // congestion avoidance
-      congWindow = congWindow * baseRTT / minRTT;
+      congWindow = (uint64_t)congWindow * baseRTT / minRTT;
       inSlowStart = false;
     } else {
       // It's not safe to increase unless we actually used the entire
@@ -467,7 +469,8 @@ void Congestion::updateCongestion()
 
     if (diff > 50) {
       // Slightly too fast
-      congWindow -= 4096;
+      if (congWindow > MINIMUM_WINDOW)
+        congWindow -= MINIMUM_WINDOW;
     } else {
       // Only the "congested" pongs are checked to see if the
       // window is too small.
@@ -497,7 +500,7 @@ void Congestion::updateCongestion()
 #endif
 
   measurements = 0;
-  gettimeofday(&lastAdjustment, nullptr);
+  lastAdjustment = core::Clock::now();
   minRTT = minCongestedRTT = -1;
 }
 

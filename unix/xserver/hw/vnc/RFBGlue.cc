@@ -23,6 +23,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <core/Configuration.h>
@@ -36,6 +37,8 @@
 #include <rfb/UnixPasswordValidator.h>
 
 #include "RFBGlue.h"
+
+static_assert(sizeof(time_t) >= 8, "TigerVNC requires 64-bit time_t");
 
 // Loggers used by C code must be created here
 static core::LogWriter inputLog("Input");

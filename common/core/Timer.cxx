@@ -23,9 +23,6 @@
 #include <config.h>
 #endif
 
-#include <stdio.h>
-#include <sys/time.h>
-
 #include <algorithm>
 
 #include <core/LogWriter.h>
@@ -41,13 +38,11 @@ static LogWriter vlog("Timer");
 std::list<Timer*> Timer::pending;
 
 int Timer::checkTimeouts() {
-  timeval start;
-
   if (pending.empty())
     return -1;
 
-  gettimeofday(&start, nullptr);
-  while (pending.front()->isBefore(start)) {
+  auto start = Clock::now();
+  while (pending.front()->dueTime < start) {
     Timer* timer;
 
     timer = pending.front();
@@ -63,32 +58,16 @@ int Timer::checkTimeouts() {
 }
 
 int Timer::getNextTimeout() {
-  timeval now;
-  gettimeofday(&now, nullptr);
-
   if (pending.empty())
     return -1;
 
-  int toWait = pending.front()->getRemainingMs();
-
-  if (toWait > pending.front()->timeoutMs) {
-    if (toWait - pending.front()->timeoutMs < 1000) {
-      vlog.info("gettimeofday is broken...");
-      return toWait;
-    }
-    // Time has jumped backwards!
-    vlog.info("Time has moved backwards!");
-    pending.front()->dueTime = now;
-    toWait = 0;
-  }
-
-  return toWait;
+  return pending.front()->getRemainingMs();
 }
 
 void Timer::insertTimer(Timer* t) {
   std::list<Timer*>::iterator i;
   for (i=pending.begin(); i!=pending.end(); i++) {
-    if (t->isBefore((*i)->dueTime)) {
+    if (t->dueTime < (*i)->dueTime) {
       pending.insert(i, t);
       return;
     }
@@ -97,34 +76,29 @@ void Timer::insertTimer(Timer* t) {
 }
 
 void Timer::start(int timeoutMs_) {
-  timeval now;
-  gettimeofday(&now, nullptr);
   stop();
   timeoutMs = timeoutMs_;
-  dueTime = addMillis(now, timeoutMs);
+  dueTime = Clock::now() + std::chrono::milliseconds(timeoutMs);
   insertTimer(this);
 }
 
 void Timer::repeat(int timeoutMs_) {
-  timeval now;
-
-  gettimeofday(&now, nullptr);
+  auto now = Clock::now();
 
   if (isStarted()) {
     vlog.error("Incorrectly repeating already running timer");
     stop();
   }
 
-  if (msBetween(&lastDueTime, &dueTime) != 0)
+  if (lastDueTime != dueTime)
     vlog.error("Timer incorrectly modified whilst repeating");
 
   if (timeoutMs_ != -1)
     timeoutMs = timeoutMs_;
 
-  dueTime = addMillis(lastDueTime, timeoutMs);
-  if (isBefore(now)) {
-    // Time has jumped forwards, or we're not getting enough
-    // CPU time for the timers
+  dueTime = lastDueTime + std::chrono::milliseconds(timeoutMs);
+  if (dueTime < now) {
+    // We're not getting enough CPU time for the timers
     dueTime = now;
   }
 
@@ -145,11 +119,5 @@ int Timer::getTimeoutMs() {
 }
 
 int Timer::getRemainingMs() {
-  return msUntil(&dueTime);
-}
-
-bool Timer::isBefore(timeval other) {
-  return (dueTime.tv_sec < other.tv_sec) ||
-    ((dueTime.tv_sec == other.tv_sec) &&
-     (dueTime.tv_usec < other.tv_usec));
+  return std::min(msUntil(dueTime), (unsigned)INT_MAX);
 }

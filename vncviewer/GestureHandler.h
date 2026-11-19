@@ -57,7 +57,7 @@ class GestureHandler : public core::Timer::Callback {
 
   private:
     struct GHTouch {
-      struct timeval started;
+      core::Clock::time_point started;
       bool active;
       double firstX;
       double firstY;
@@ -72,7 +72,7 @@ class GestureHandler : public core::Timer::Callback {
     std::set<int> ignored;
 
     bool waitingRelease;
-    struct timeval releaseStart;
+    core::Clock::time_point releaseStart;
 
     core::Timer longpressTimer;
     core::Timer twoTouchTimer;

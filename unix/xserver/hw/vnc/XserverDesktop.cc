@@ -39,6 +39,7 @@
 
 #include <core/Configuration.h>
 #include <core/LogWriter.h>
+#include <core/time.h>
 
 #include <rdr/FdInStream.h>
 #include <rdr/FdOutStream.h>
@@ -189,7 +190,7 @@ void XserverDesktop::queryConnection(network::Socket* sock,
   queryConnectId = (uint32_t)(intptr_t)sock;
   queryConnectSocket = sock;
 
-  queryConnectTimer.start(queryConnectTimeout * 1000);
+  queryConnectTimer.start(core::secsToMillis(queryConnectTimeout));
 }
 
 void XserverDesktop::requestClipboard()

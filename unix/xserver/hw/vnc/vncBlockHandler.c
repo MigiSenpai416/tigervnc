@@ -22,6 +22,8 @@
 #endif
 
 #include <errno.h>
+#include <limits.h>
+#include <time.h>
 
 #include <X11/Xpoll.h>
 
@@ -32,6 +34,8 @@
 #include "vncExtInit.h"
 #include "vncBlockHandler.h"
 #include "xorg-version.h"
+
+typedef char time_t_must_be_64_bit[sizeof(time_t) >= 8 ? 1 : -1];
 
 #if XORG_AT_LEAST(1, 19, 0)
 static void vncBlockHandler(void* data, void* timeout);
@@ -159,8 +163,12 @@ static void vncBlockHandler(void * data, OSTimePtr t, void * readmask)
 
   if (*t == NULL)
     _timeout = -1;
-  else
-    _timeout = (*t)->tv_sec * 1000 + (*t)->tv_usec / 1000;
+  else if ((*t)->tv_sec > INT_MAX / 1000)
+    _timeout = INT_MAX;
+  else {
+    int64_t millis = (*t)->tv_sec * 1000 + (*t)->tv_usec / 1000;
+    _timeout = millis > INT_MAX ? INT_MAX : millis;
+  }
 #endif
 
   vncCallBlockHandlers(timeout);

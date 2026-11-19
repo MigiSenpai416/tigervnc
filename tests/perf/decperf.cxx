@@ -31,7 +31,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
-#include <sys/time.h>
 
 #include <rdr/FileInStream.h>
 #include <rdr/OutStream.h>
@@ -41,6 +40,8 @@
 #include <rfb/CMsgWriter.h>
 #include <rfb/PixelBuffer.h>
 #include <rfb/PixelFormat.h>
+
+#include <core/time.h>
 
 #include "util.h"
 
@@ -184,10 +185,9 @@ struct stats
 static struct stats runTest(const char *fn)
 {
   CConn *cc;
-  struct timeval start, stop;
   struct stats s;
 
-  gettimeofday(&start, nullptr);
+  auto start = core::Clock::now();
 
   try {
     cc = new CConn(fn);
@@ -205,11 +205,10 @@ static struct stats runTest(const char *fn)
     exit(1);
   }
 
-  gettimeofday(&stop, nullptr);
+  auto stop = core::Clock::now();
 
   s.decodeTime = cc->cpuTime;
-  s.realTime = (double)stop.tv_sec - start.tv_sec;
-  s.realTime += ((double)stop.tv_usec - start.tv_usec)/1000000.0;
+  s.realTime = std::chrono::duration<double>(stop - start).count();
 
   delete cc;
 

@@ -24,7 +24,7 @@
 #ifndef __RDR_BUFFEREDOUTSTREAM_H__
 #define __RDR_BUFFEREDOUTSTREAM_H__
 
-#include <sys/time.h>
+#include <core/time.h>
 
 #include <rdr/OutStream.h>
 
@@ -56,7 +56,7 @@ namespace rdr {
     size_t offset;
     uint8_t* start;
 
-    struct timeval lastSizeCheck;
+    core::Clock::time_point lastSizeCheck;
     size_t peakUsage;
 
     bool emulateCork;

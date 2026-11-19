@@ -49,6 +49,35 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# The native time ABI must match any libraries that exchange time values.
+function(check_time_t_abi configuration)
+  set(CMAKE_TRY_COMPILE_CONFIGURATION "${configuration}")
+  set(TIME_T_TEST_SOURCE "
+    #include <time.h>
+    typedef char time_t_must_be_64_bit[sizeof(time_t) >= 8 ? 1 : -1];
+    int main(void) { return 0; }
+  ")
+  unset(HAVE_64BIT_TIME_T_C CACHE)
+  unset(HAVE_64BIT_TIME_T_CXX CACHE)
+  check_c_source_compiles("${TIME_T_TEST_SOURCE}" HAVE_64BIT_TIME_T_C)
+  check_cxx_source_compiles("${TIME_T_TEST_SOURCE}" HAVE_64BIT_TIME_T_CXX)
+  if(NOT HAVE_64BIT_TIME_T_C OR NOT HAVE_64BIT_TIME_T_CXX)
+    message(FATAL_ERROR "TigerVNC requires 64-bit time_t in both C and C++ "
+      "for ${configuration}. On legacy glibc targets with time64 support, "
+      "pass -D_TIME_BITS=64 and -D_FILE_OFFSET_BITS=64 in the C and C++ "
+      "compiler flags. Use the same definitions for Xorg and dependencies "
+      "that share time structures.")
+  endif()
+endfunction()
+
+if(CMAKE_CONFIGURATION_TYPES)
+  foreach(configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
+    check_time_t_abi("${configuration}")
+  endforeach()
+else()
+  check_time_t_abi("${CMAKE_BUILD_TYPE}")
+endif()
+
 message(STATUS "CMAKE_BUILD_TYPE = ${CMAKE_BUILD_TYPE}")
 
 message(STATUS "VERSION = ${VERSION}")

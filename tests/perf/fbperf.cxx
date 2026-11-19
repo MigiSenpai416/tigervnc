@@ -21,7 +21,6 @@
 #endif
 
 #include <math.h>
-#include <sys/time.h>
 
 #include <FL/Fl.H>
 #include <FL/Fl_Window.H>
@@ -295,12 +294,11 @@ static void dosubtest(TestWindow* win, int width, int height,
 		      unsigned long long* frames,
 		      double* time)
 {
-  struct timeval start;
 
   win->start(width, height);
 
-  gettimeofday(&start, nullptr);
-  while (core::msSince(&start) < 3000)
+  auto start = core::Clock::now();
+  while (core::msSince(start) < 3000)
     Fl::wait();
 
   win->stop();

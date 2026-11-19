@@ -21,7 +21,8 @@
 #define __CORE_TIMER_H__
 
 #include <list>
-#include <sys/time.h>
+
+#include <core/time.h>
 
 namespace core {
 
@@ -102,13 +103,8 @@ namespace core {
     //   will timeout. Only valid for an active timer.
     int getRemainingMs();
 
-    // isBefore()
-    //   Determine whether the Timer will timeout before the specified
-    //   time.
-    bool isBefore(timeval other);
-
   protected:
-    timeval dueTime, lastDueTime;
+    Clock::time_point dueTime, lastDueTime;
     int timeoutMs;
     Callback* cb;
 

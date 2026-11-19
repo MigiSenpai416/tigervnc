@@ -31,6 +31,8 @@
 #include <sys/time.h>
 #endif
 
+#include <core/time.h>
+
 #include "util.h"
 
 #ifdef WIN32
@@ -138,45 +140,19 @@ double getCpuCounter(cpucounter_t c)
   return sysSeconds + userSeconds;
 }
 
-#ifdef WIN32
-static LARGE_INTEGER timeStart, timeEnd;
-#else
-static struct timeval timeStart, timeEnd;
-#endif
+static core::Clock::time_point timeStart, timeEnd;
 
 void startTimeCounter(void)
 {
-#ifdef WIN32
-  QueryPerformanceCounter(&timeStart);
-#else
-  gettimeofday(&timeStart, nullptr);
-#endif
+  timeStart = core::Clock::now();
 }
 
 void endTimeCounter(void)
 {
-#ifdef WIN32
-  QueryPerformanceCounter(&timeEnd);
-#else
-  gettimeofday(&timeEnd, nullptr);
-#endif
+  timeEnd = core::Clock::now();
 }
 
 double getTimeCounter(void)
 {
-  double time;
-
-#ifdef WIN32
-  LARGE_INTEGER freq;
-
-  QueryPerformanceFrequency(&freq);
-
-  time = timeEnd.QuadPart - timeStart.QuadPart;
-  time = time / freq.QuadPart;
-#else
-  time = (double)timeEnd.tv_sec - timeStart.tv_sec;
-  time += (double)(timeEnd.tv_usec - timeStart.tv_usec) / 1000000.0;
-#endif
-
-  return time;
+  return std::chrono::duration<double>(timeEnd - timeStart).count();
 }

@@ -24,7 +24,7 @@
 #include <map>
 #include <string>
 
-#include <sys/time.h>
+#include <core/time.h>
 
 #include <FL/Fl_Window.H>
 
@@ -130,18 +130,18 @@ private:
   struct Overlay {
     Surface *surface;
     unsigned char alpha;
-    struct timeval start;
+    core::Clock::time_point start;
   };
 
   std::list<Overlay> overlays;
-  std::map<std::string, time_t> overlayTimes;
+  std::map<std::string, core::Clock::time_point> overlayTimes;
 
   bool firstUpdate;
   bool delayedFullscreen;
   bool sentDesktopSize;
 
   bool pendingRemoteResize;
-  struct timeval lastResize;
+  core::Clock::time_point lastResize;
 
   bool keyboardGrabbed;
   bool mouseGrabbed;
@@ -155,7 +155,7 @@ private:
   };
   struct statsEntry stats[100];
 
-  struct timeval statsLastTime;
+  core::Clock::time_point statsLastTime;
   unsigned statsLastUpdates;
   unsigned statsLastPixels;
   unsigned statsLastPosition;

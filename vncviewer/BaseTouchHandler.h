@@ -22,7 +22,7 @@
 
 #include "GestureEvent.h"
 
-#include <sys/time.h>
+#include <core/time.h>
 
 class BaseTouchHandler {
   public:
@@ -47,7 +47,7 @@ class BaseTouchHandler {
     double lastMagnitudeY;
 
     GestureEvent firstDoubleTapEvent;
-    struct timeval lastTapTime;
+    core::Clock::time_point lastTapTime;
 };
 
 #endif

@@ -26,9 +26,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
-#include <sys/time.h>
 
 #include <core/LogWriter.h>
 #include <core/string.h>
@@ -77,7 +75,7 @@ static int edge_scroll_size_y = 96;
 #define EDGE_SCROLL_SECONDS_PER_FRAME 0.016666
 
 // Time before we show an overlay tip again
-const time_t OVERLAY_REPEAT_TIMEOUT = 600;
+const std::chrono::seconds OVERLAY_REPEAT_TIMEOUT(600);
 
 static core::LogWriter vlog("DesktopWindow");
 
@@ -89,7 +87,7 @@ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_)
   : Fl_Window(w, h), cc(cc_), offscreen(nullptr),
     firstUpdate(true),
     delayedFullscreen(false), sentDesktopSize(false),
-    pendingRemoteResize(false), lastResize({0, 0}),
+    pendingRemoteResize(false),
     keyboardGrabbed(false), mouseGrabbed(false), regrabOnFocus(false),
     statsLastUpdates(0), statsLastPixels(0), statsLastPosition(0),
     statsGraph(nullptr)
@@ -729,16 +727,18 @@ void DesktopWindow::addOverlayTip(const char* text, ...)
   va_list ap;
   char textbuf[1024];
 
-  std::map<std::string, time_t>::iterator iter;
+  std::map<std::string, core::Clock::time_point>::iterator iter;
 
   va_start(ap, text);
   vsnprintf(textbuf, sizeof(textbuf), text, ap);
   textbuf[sizeof(textbuf)-1] = '\0';
   va_end(ap);
 
+  auto now = core::Clock::now();
+
   // Purge all old entries
   for (iter = overlayTimes.begin(); iter != overlayTimes.end(); ) {
-    if ((time(nullptr) - iter->second) >= OVERLAY_REPEAT_TIMEOUT)
+    if ((now - iter->second) >= OVERLAY_REPEAT_TIMEOUT)
       overlayTimes.erase(iter++);
     else
       iter++;
@@ -748,7 +748,7 @@ void DesktopWindow::addOverlayTip(const char* text, ...)
   if (overlayTimes.count(textbuf) > 0)
     return;
 
-  overlayTimes[textbuf] = time(nullptr);
+  overlayTimes[textbuf] = now;
 
   addOverlay(textbuf);
 }
@@ -845,7 +845,7 @@ void DesktopWindow::addOverlay(const char *text)
 
   overlay.surface = new Surface(image);
   overlay.alpha = 0;
-  memset(&overlay.start, 0, sizeof(overlay.start));
+  overlay.start = core::Clock::time_point();
   overlays.push_back(overlay);
 
   delete image;
@@ -868,10 +868,10 @@ void DesktopWindow::updateOverlay(void *data)
 
   overlay = &self->overlays.front();
 
-  if (overlay->start.tv_sec == 0)
-    gettimeofday(&overlay->start, nullptr);
+  if (overlay->start == core::Clock::time_point())
+    overlay->start = core::Clock::now();
 
-  elapsed = core::msSince(&overlay->start);
+  elapsed = core::msSince(overlay->start);
 
   if (elapsed < 500) {
     overlay->alpha = (unsigned)255 * elapsed / 500;
@@ -1392,9 +1392,9 @@ void DesktopWindow::remoteResize()
     return;
 
   // And no more than once every 100ms
-  if (core::msSince(&lastResize) < 100) {
+  if (core::msSince(lastResize) < 100) {
     Fl::remove_timeout(handleResizeTimeout, this);
-    Fl::add_timeout((100.0 - core::msSince(&lastResize)) / 1000.0,
+    Fl::add_timeout((100.0 - core::msSince(lastResize)) / 1000.0,
                     handleResizeTimeout, this);
     return;
   }
@@ -1530,7 +1530,7 @@ void DesktopWindow::remoteResize()
   }
 
   pendingRemoteResize = true;
-  gettimeofday(&lastResize, nullptr);
+  lastResize = core::Clock::now();
   cc->writer()->writeSetDesktopSize(width, height, layout);
 }
 
@@ -1751,7 +1751,7 @@ void DesktopWindow::handleStatsTimeout(void *data)
   updates = self->cc->getUpdateCount();
   pixels = self->cc->getPixelCount();
   pos = self->cc->getPosition();
-  elapsed = core::msSince(&self->statsLastTime);
+  elapsed = core::msSince(self->statsLastTime);
   if (elapsed < 1)
     elapsed = 1;
 
@@ -1761,7 +1761,7 @@ void DesktopWindow::handleStatsTimeout(void *data)
   self->stats[statsCount-1].pps = (pixels - self->statsLastPixels) * 1000 / elapsed;
   self->stats[statsCount-1].bps = (pos - self->statsLastPosition) * 1000 / elapsed;
 
-  gettimeofday(&self->statsLastTime, nullptr);
+  self->statsLastTime = core::Clock::now();
   self->statsLastUpdates = updates;
   self->statsLastPixels = pixels;
   self->statsLastPosition = pos;

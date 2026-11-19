@@ -41,7 +41,7 @@ static const unsigned DOUBLE_TAP_THRESHOLD = 50;
 
 BaseTouchHandler::BaseTouchHandler()
 {
-  gettimeofday(&lastTapTime, nullptr);
+  lastTapTime = core::Clock::now();
 }
 
 BaseTouchHandler::~BaseTouchHandler()
@@ -173,7 +173,7 @@ void BaseTouchHandler::handleTapEvent(const GestureEvent& ev,
 
   // If the user quickly taps multiple times we assume they meant to
   // hit the same spot, so slightly adjust coordinates
-  if ((core::msSince(&lastTapTime) < DOUBLE_TAP_TIMEOUT) &&
+  if ((core::msSince(lastTapTime) < DOUBLE_TAP_TIMEOUT) &&
       (firstDoubleTapEvent.type == ev.type)) {
 
     double dx = firstDoubleTapEvent.eventX - ev.eventX;
@@ -189,7 +189,7 @@ void BaseTouchHandler::handleTapEvent(const GestureEvent& ev,
   } else {
     firstDoubleTapEvent = ev;
   }
-  gettimeofday(&lastTapTime, nullptr);
+  lastTapTime = core::Clock::now();
 
   fakeMotionEvent(newEv);
   fakeButtonEvent(true, buttonEvent, newEv);

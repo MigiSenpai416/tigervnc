@@ -36,7 +36,7 @@ BufferedOutStream::BufferedOutStream(bool emulateCork_)
 {
   ptr = start = sentUpTo = new uint8_t[bufSize];
   end = start + bufSize;
-  gettimeofday(&lastSizeCheck, nullptr);
+  lastSizeCheck = core::Clock::now();
   peakUsage = 0;
 }
 
@@ -53,7 +53,6 @@ size_t BufferedOutStream::length()
 
 void BufferedOutStream::flush()
 {
-  struct timeval now;
 
   // Only give larger chunks if corked to minimize overhead
   if (corked && emulateCork && ((ptr - sentUpTo) < 1024))
@@ -75,10 +74,9 @@ void BufferedOutStream::flush()
     ptr = sentUpTo = start;
 
   // Time to shrink an excessive buffer?
-  gettimeofday(&now, nullptr);
+  auto now = core::Clock::now();
   if ((sentUpTo == ptr) && (bufSize > DEFAULT_BUF_SIZE) &&
-      ((now.tv_sec < lastSizeCheck.tv_sec) ||
-       (now.tv_sec > (lastSizeCheck.tv_sec + 5)))) {
+      (now - lastSizeCheck > std::chrono::seconds(5))) {
     if (peakUsage < (bufSize / 2)) {
       size_t newSize;
 
@@ -93,7 +91,7 @@ void BufferedOutStream::flush()
       bufSize = newSize;
     }
 
-    gettimeofday(&lastSizeCheck, nullptr);
+    lastSizeCheck = core::Clock::now();
     peakUsage = 0;
   }
 }
@@ -156,7 +154,7 @@ void BufferedOutStream::overrun(size_t needed)
   sentUpTo = start = newBuffer;
   end = newBuffer + newSize;
 
-  gettimeofday(&lastSizeCheck, nullptr);
+  lastSizeCheck = core::Clock::now();
   peakUsage = totalNeeded;
 
   return;

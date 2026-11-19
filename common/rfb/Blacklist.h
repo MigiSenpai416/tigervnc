@@ -27,10 +27,10 @@
 #ifndef __RFB_BLACKLIST_H__
 #define __RFB_BLACKLIST_H__
 
-#include <time.h>
-
 #include <map>
 #include <string>
+
+#include <core/time.h>
 
 namespace rfb {
 
@@ -68,7 +68,7 @@ namespace rfb {
   protected:
     struct BlacklistInfo {
       int marks;
-      time_t blockUntil;
+      core::Clock::time_point blockUntil;
       unsigned int blockTimeout;
     };
     typedef std::map<std::string,BlacklistInfo> BlacklistMap;

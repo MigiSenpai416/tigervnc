@@ -35,7 +35,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
-#include <sys/time.h>
 
 #include <core/Configuration.h>
 
@@ -51,6 +50,8 @@
 #include <rfb/EncodeManager.h>
 #include <rfb/SConnection.h>
 #include <rfb/SMsgWriter.h>
+
+#include <core/time.h>
 
 #include "util.h"
 
@@ -366,9 +367,8 @@ static struct stats runTest(const char *fn)
 {
   CConn *cc;
   struct stats s;
-  struct timeval start, stop;
 
-  gettimeofday(&start, nullptr);
+  auto start = core::Clock::now();
 
   try {
     cc = new CConn(fn);
@@ -386,12 +386,11 @@ static struct stats runTest(const char *fn)
     exit(1);
   }
 
-  gettimeofday(&stop, nullptr);
+  auto stop = core::Clock::now();
 
   s.decodeTime = cc->decodeTime;
   s.encodeTime = cc->encodeTime;
-  s.realTime = (double)stop.tv_sec - start.tv_sec;
-  s.realTime += ((double)stop.tv_usec - start.tv_usec)/1000000.0;
+  s.realTime = std::chrono::duration<double>(stop - start).count();
   cc->getStats(s.ratio, s.bytes, s.rawEquivalent);
 
   delete cc;

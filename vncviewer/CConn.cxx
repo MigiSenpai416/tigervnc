@@ -108,14 +108,13 @@ CConn::~CConn()
     delete desktop;
 
   if (sock) {
-    struct timeval now;
 
     sock->shutdown();
 
     // Do a graceful close by waiting for the peer (up to 250 ms)
     // FIXME: should do this asynchronously
-    gettimeofday(&now, nullptr);
-    while (core::msSince(&now) < 250) {
+    auto start = core::Clock::now();
+    while (core::msSince(start) < 250) {
       bool done;
 
       done = false;
@@ -372,7 +371,7 @@ void CConn::framebufferUpdateStart()
   CConnection::framebufferUpdateStart();
 
   // For bandwidth estimate
-  gettimeofday(&updateStartTime, nullptr);
+  updateStartTime = core::Clock::now();
   updateStartPos = sock->inStream().pos();
 
   // Update the screen prematurely for very slow updates
@@ -386,16 +385,14 @@ void CConn::framebufferUpdateStart()
 void CConn::framebufferUpdateEnd()
 {
   unsigned long long elapsed, bps, weight;
-  struct timeval now;
 
   CConnection::framebufferUpdateEnd();
 
   updateCount++;
 
   // Calculate bandwidth everything managed to maintain during this update
-  gettimeofday(&now, nullptr);
-  elapsed = (now.tv_sec - updateStartTime.tv_sec) * 1000000;
-  elapsed += now.tv_usec - updateStartTime.tv_usec;
+  elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+    core::Clock::now() - updateStartTime).count();
   if (elapsed == 0)
     elapsed = 1;
   bps = (unsigned long long)(sock->inStream().pos() -

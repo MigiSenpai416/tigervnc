@@ -23,7 +23,7 @@
 #ifndef __TIMEMILLIS_H__
 #define __TIMEMILLIS_H__
 
-#include <sys/time.h>
+#include <core/time.h>
 
 class TimeMillis {
 
@@ -31,15 +31,15 @@ public:
 
   TimeMillis();
 
-  // Set this object to current time, returns true on success.
-  bool update();
+  // Set this object to current time.
+  void update();
 
   // Return difference in milliseconds between two time points.
   int diffFrom(const TimeMillis &older) const;
 
 protected:
 
-  struct timeval m_timeval;
+  core::Clock::time_point m_time;
 
 };
 

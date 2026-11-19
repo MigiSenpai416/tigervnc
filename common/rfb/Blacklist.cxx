@@ -60,7 +60,6 @@ bool Blacklist::isBlackmarked(const char* name) {
     // with suitable defaults set.
     BlacklistInfo bi;
     bi.marks = 1;
-    bi.blockUntil = 0;
     bi.blockTimeout = initialTimeout;
     blm[name] = bi;
     i = blm.find(name);
@@ -69,12 +68,15 @@ bool Blacklist::isBlackmarked(const char* name) {
   // Entry exists - has it reached the threshold yet?
   if ((*i).second.marks >= threshold) {
     // Yes - entry is blocked - has the timeout expired?        
-    time_t now = time(nullptr);
+    auto now = core::Clock::now();
     if (now >= (*i).second.blockUntil) {
       // Timeout has expired.  Reset timeout and allow
       // a re-try.
-      (*i).second.blockUntil = now + (*i).second.blockTimeout;
-      (*i).second.blockTimeout = (*i).second.blockTimeout * 2;
+      (*i).second.blockUntil = now + std::chrono::seconds((*i).second.blockTimeout);
+      if ((*i).second.blockTimeout <= UINT_MAX / 2)
+        (*i).second.blockTimeout *= 2;
+      else
+        (*i).second.blockTimeout = UINT_MAX;
       return false;
     }
     // Blocked and timeout still in effect - reject!

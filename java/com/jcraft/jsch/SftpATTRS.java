@@ -108,12 +108,12 @@ public class SftpATTRS {
   }
 
   public String  getAtimeString(){
-    Date date= new Date(((long)atime)*1000L);
+    Date date= new Date(Integer.toUnsignedLong(atime)*1000L);
     return (date.toString());
   }
 
   public String  getMtimeString(){
-    Date date= new Date(((long)mtime)*1000L);
+    Date date= new Date(Integer.toUnsignedLong(mtime)*1000L);
     return (date.toString());
   }
 

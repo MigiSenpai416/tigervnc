@@ -66,7 +66,7 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
     losslessTimer(this), server(server_),
     updateRenderedCursor(false), removeRenderedCursor(false),
     continuousUpdates(false), encodeManager(this), idleTimer(this),
-    pointerEventTime(0), clientHasCursor(false)
+    clientHasCursor(false)
 {
   setStreams(&sock->inStream(), &sock->outStream());
   peerEndpoint = sock->getPeerEndpoint();
@@ -406,7 +406,8 @@ bool VNCSConnectionST::needRenderedCursor()
   if (!client.supportsLocalCursor())
     return true;
   if ((server->getCursorPos() != pointerEventPos) &&
-      (time(nullptr) - pointerEventTime) > 0)
+      (pointerEventTime == core::Clock::time_point() ||
+       core::Clock::now() - pointerEventTime >= std::chrono::seconds(1)))
     return true;
 
   return false;
@@ -491,7 +492,7 @@ void VNCSConnectionST::pointerEvent(const core::Point& pos,
 {
   if (rfb::Server::idleTimeout)
     idleTimer.start(core::secsToMillis(rfb::Server::idleTimeout));
-  pointerEventTime = time(nullptr);
+  pointerEventTime = core::Clock::now();
   if (!accessCheck(AccessPtrEvents)) return;
   pointerEventPos = pos;
   server->pointerEvent(this, pointerEventPos, buttonMask);

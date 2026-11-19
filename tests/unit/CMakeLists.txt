@@ -20,6 +20,19 @@ add_executable(convertlf convertlf.cxx)
 target_link_libraries(convertlf core GTest::gtest_main)
 gtest_discover_tests(convertlf)
 
+add_executable(timing timing.cxx)
+target_link_libraries(timing core GTest::gtest_main)
+gtest_discover_tests(timing)
+
+if(TARGET x0vncserver)
+  add_executable(pollingscheduler pollingscheduler.cxx
+    ../../unix/x0vncserver/PollingScheduler.cxx
+    ../../unix/x0vncserver/TimeMillis.cxx)
+  target_include_directories(pollingscheduler PRIVATE ${CMAKE_SOURCE_DIR}/unix)
+  target_link_libraries(pollingscheduler GTest::gtest_main)
+  gtest_discover_tests(pollingscheduler)
+endif()
+
 add_executable(gesturehandler gesturehandler.cxx ../../vncviewer/GestureHandler.cxx)
 target_link_libraries(gesturehandler core GTest::gtest_main)
 gtest_discover_tests(gesturehandler)

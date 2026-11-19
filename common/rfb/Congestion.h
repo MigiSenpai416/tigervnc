@@ -21,6 +21,8 @@
 
 #include <list>
 
+#include <core/time.h>
+
 namespace rfb {
   class Congestion {
   public:
@@ -65,8 +67,8 @@ namespace rfb {
   private:
     unsigned lastPosition;
     unsigned extraBuffer;
-    struct timeval lastUpdate;
-    struct timeval lastSent;
+    core::Clock::time_point lastUpdate;
+    core::Clock::time_point lastSent;
 
     unsigned baseRTT;
     unsigned congWindow;
@@ -75,7 +77,7 @@ namespace rfb {
     unsigned safeBaseRTT;
 
     struct RTTInfo {
-      struct timeval tv;
+      core::Clock::time_point sent;
       unsigned pos;
       unsigned extra;
       bool congested;
@@ -84,10 +86,10 @@ namespace rfb {
     std::list<struct RTTInfo> pings;
 
     struct RTTInfo lastPong;
-    struct timeval lastPongArrival;
+    core::Clock::time_point lastPongArrival;
 
     int measurements;
-    struct timeval lastAdjustment;
+    core::Clock::time_point lastAdjustment;
     unsigned minRTT, minCongestedRTT;
   };
 }

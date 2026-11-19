@@ -31,18 +31,17 @@ TimeMillis::TimeMillis()
   update();
 }
 
-bool TimeMillis::update()
+void TimeMillis::update()
 {
-  struct timezone tz;
-  return (gettimeofday(&m_timeval, &tz) == 0);
+  m_time = core::Clock::now();
 }
 
 int TimeMillis::diffFrom(const TimeMillis &older) const
 {
-  int diff = (int)
-    ((m_timeval.tv_usec - older.m_timeval.tv_usec + 500) / 1000 +
-     (m_timeval.tv_sec - older.m_timeval.tv_sec) * 1000);
-
-  return diff;
+  auto elapsed = m_time - older.m_time;
+  auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed);
+  if (elapsed - millis >= std::chrono::microseconds(500))
+    ++millis;
+  return millis.count() > INT_MAX ? INT_MAX : millis.count();
 }
 

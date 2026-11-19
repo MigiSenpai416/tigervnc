@@ -393,11 +393,13 @@ struct layer {
   struct wl_listener new_popup;
 };
 
-static uint32_t now_msec(void)
+typedef char time_t_must_be_64_bit[sizeof(time_t) >= 8 ? 1 : -1];
+
+static uint64_t now_msec(void)
 {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+  return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static void set_nonblock(int fd)
@@ -1525,7 +1527,7 @@ static xcb_connection_t* icon_connection(struct wvnc_compositor* c)
  * icon connection. Never blocks for good: Xwayland is our client, so
  * it may itself be waiting for us. */
 static void* icon_wait_reply(xcb_connection_t* conn, unsigned int seq,
-                             uint32_t deadline_ms)
+                             uint64_t deadline_ms)
 {
   for (;;) {
     void* reply = NULL;
@@ -1544,8 +1546,8 @@ static void* icon_wait_reply(xcb_connection_t* conn, unsigned int seq,
     }
     if (xcb_connection_has_error(conn))
       return NULL;
-    int left = (int)(deadline_ms - now_msec());
-    if (left <= 0 || poll(&pfd, 1, left) <= 0)
+    uint64_t now = now_msec();
+    if (now >= deadline_ms || poll(&pfd, 1, (int)(deadline_ms - now)) <= 0)
       return NULL;
   }
 }
@@ -1554,7 +1556,7 @@ static struct wvnc_icon* net_wm_icon(struct wvnc_compositor* c,
                                      struct view* v)
 {
   xcb_connection_t* conn = icon_connection(c);
-  uint32_t deadline = now_msec() + 250;
+  uint64_t deadline = now_msec() + 250;
   struct wvnc_icon* icon = NULL;
 
   if (!conn)
@@ -3339,7 +3341,7 @@ void wvnc_pointer_event(struct wvnc_compositor* c, int x, int y,
     WVNC_BTN_LEFT, WVNC_BTN_MIDDLE, WVNC_BTN_RIGHT,
     [7] = WVNC_BTN_SIDE, [8] = WVNC_BTN_EXTRA,
   };
-  uint32_t time = now_msec();
+  uint32_t time = (uint32_t)now_msec();
   uint16_t changed = mask ^ c->button_mask;
   bool frame = false;
 
@@ -3448,7 +3450,7 @@ static const struct wlr_keyboard_impl keyboard_impl = {
 static void send_key(struct wvnc_compositor* c, xkb_keycode_t kc, bool down)
 {
   struct wlr_keyboard_key_event ev = {
-    .time_msec = now_msec(),
+    .time_msec = (uint32_t)now_msec(),
     .keycode = kc - 8,
     .update_state = true,
     .state = down ? WL_KEYBOARD_KEY_STATE_PRESSED :

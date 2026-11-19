@@ -28,6 +28,7 @@
 #include <stdlib.h>
 
 #ifdef DEBUG
+#include <inttypes.h>
 #include <stdio.h>
 #endif
 
@@ -97,9 +98,8 @@ void PollingScheduler::newPass()
     m_durations[m_idx] = duration;
     m_durationSum = m_durationSum - oldest + duration;
 
-    oldest = m_slept[m_idx];
+    m_sleptSum = m_sleptSum - m_slept[m_idx] + m_sleptThisPass;
     m_slept[m_idx] = m_sleptThisPass;
-    m_sleptSum = m_sleptSum - oldest + m_sleptThisPass;
 
     // Compute and save the difference between actual and planned time.
     int newError = duration - m_interval;
@@ -114,12 +114,12 @@ void PollingScheduler::newPass()
     //
 
     // Estimation based on keeping up constant interval.
-    m_ratedDuration = m_interval - m_errorSum / 2;
+    int64_t ratedDuration = m_interval - m_errorSum / 2;
 
     // Estimations based on keeping up desired CPU load.
-    int optimalLoadDuration1 = 0;
-    int optimalLoadDuration8 = 0;
-    int optimalLoadDuration = 0;
+    int64_t optimalLoadDuration1 = 0;
+    int64_t optimalLoadDuration8 = 0;
+    int64_t optimalLoadDuration = 0;
 
     if (m_count > 4) {
       // Estimation 1 (use previous pass statistics).
@@ -140,20 +140,22 @@ void PollingScheduler::newPass()
     }
 
 #ifdef DEBUG
-    fprintf(stderr, "<est %3d,%3d,%d>\t",
-            m_ratedDuration, optimalLoadDuration1, optimalLoadDuration8);
+    fprintf(stderr, "<est %3" PRId64 ",%3" PRId64 ",%" PRId64 ">\t",
+            ratedDuration, optimalLoadDuration1, optimalLoadDuration8);
 #endif
 
     // Choose final estimation.
-    if (m_ratedDuration < optimalLoadDuration) {
-      m_ratedDuration = optimalLoadDuration;
+    if (ratedDuration < optimalLoadDuration) {
+      ratedDuration = optimalLoadDuration;
     }
-    if (m_ratedDuration < 0) {
+    if (ratedDuration < 0) {
       m_ratedDuration = 0;
-    } else if (m_ratedDuration > 500 && m_interval <= 100) {
+    } else if (ratedDuration > 500 && m_interval <= 100) {
       m_ratedDuration = 500;
-    } else if (m_ratedDuration > 1000) {
+    } else if (ratedDuration > 1000) {
       m_ratedDuration = 1000;
+    } else {
+      m_ratedDuration = ratedDuration;
     }
 
 #ifdef DEBUG
@@ -164,7 +166,8 @@ void PollingScheduler::newPass()
     m_idx = (m_idx + 1) & 7;
 
     // Update pass counter.
-    m_count++;
+    if (m_count <= 16)
+      m_count++;
 
   }
 

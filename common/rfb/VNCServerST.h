@@ -24,8 +24,6 @@
 #ifndef __RFB_VNCSERVERST_H__
 #define __RFB_VNCSERVERST_H__
 
-#include <sys/time.h>
-
 #include <core/Timer.h>
 
 #include <rfb/VNCServer.h>
@@ -198,7 +196,7 @@ namespace rfb {
     std::list<VNCSConnectionST*> clipboardRequestors;
     std::list<network::Socket*> closingSockets;
 
-    time_t pointerClientTime;
+    core::Clock::time_point pointerClientTime;
 
     ComparingUpdateTracker* comparer;
 

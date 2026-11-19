@@ -36,7 +36,7 @@ BufferedInStream::BufferedInStream()
   : bufSize(DEFAULT_BUF_SIZE), offset(0)
 {
   ptr = end = start = new uint8_t[bufSize];
-  gettimeofday(&lastSizeCheck, nullptr);
+  lastSizeCheck = core::Clock::now();
   peakUsage = 0;
 }
 
@@ -52,7 +52,6 @@ size_t BufferedInStream::pos()
 
 void BufferedInStream::ensureSpace(size_t needed)
 {
-  struct timeval now;
 
   // Given argument is how much free space is needed, but for allocation
   // purposes we need to now how much space everything needs, including
@@ -82,7 +81,7 @@ void BufferedInStream::ensureSpace(size_t needed)
     end = newBuffer + (end - ptr);
     ptr = start = newBuffer;
 
-    gettimeofday(&lastSizeCheck, nullptr);
+    lastSizeCheck = core::Clock::now();
     peakUsage = needed;
   }
 
@@ -90,10 +89,9 @@ void BufferedInStream::ensureSpace(size_t needed)
     peakUsage = needed;
 
   // Time to shrink an excessive buffer?
-  gettimeofday(&now, nullptr);
+  auto now = core::Clock::now();
   if ((avail() == 0) && (bufSize > DEFAULT_BUF_SIZE) &&
-      ((now.tv_sec < lastSizeCheck.tv_sec) ||
-       (now.tv_sec > (lastSizeCheck.tv_sec + 5)))) {
+      (now - lastSizeCheck > std::chrono::seconds(5))) {
     if (peakUsage < (bufSize / 2)) {
       size_t newSize;
 
@@ -107,7 +105,7 @@ void BufferedInStream::ensureSpace(size_t needed)
       bufSize = newSize;
     }
 
-    gettimeofday(&lastSizeCheck, nullptr);
+    lastSizeCheck = core::Clock::now();
     peakUsage = needed;
   }
 

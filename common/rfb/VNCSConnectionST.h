@@ -200,7 +200,7 @@ namespace rfb {
 
     core::Timer idleTimer;
 
-    time_t pointerEventTime;
+    core::Clock::time_point pointerEventTime;
     core::Point pointerEventPos;
     bool clientHasCursor;
 

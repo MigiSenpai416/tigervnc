@@ -88,7 +88,7 @@ VNCServerST::VNCServerST(const char* name_, SDesktop* desktop_)
   : blHosts(&blacklist), desktop(desktop_), desktopStarted(false),
     desktopStarting(false), blockCounter(0), pb(nullptr),
     ledState(ledUnknown), name(name_), pointerClient(nullptr),
-    clipboardClient(nullptr), pointerClientTime(0),
+    clipboardClient(nullptr),
     comparer(nullptr), cursor(new Cursor(0, 0, {}, nullptr)),
     renderedCursorInvalid(false),
     keyRemapper(&KeyRemapper::defInstance),
@@ -560,7 +560,7 @@ void VNCServerST::pointerEvent(VNCSConnectionST* client,
                                const core::Point& pos,
                                uint16_t buttonMask)
 {
-  time_t now = time(nullptr);
+  auto now = core::Clock::now();
 
   if (!rfb::Server::acceptPointerEvents)
     return;
@@ -572,7 +572,7 @@ void VNCServerST::pointerEvent(VNCSConnectionST* client,
   // to provide a bit more sane user experience. But limit the time to
   // prevent locking out all others when e.g. the network is down.
   if ((pointerClient != nullptr) && (pointerClient != client) &&
-      ((now - pointerClientTime) < 10))
+      ((now - pointerClientTime) < std::chrono::seconds(10)))
     return;
 
   pointerClientTime = now;

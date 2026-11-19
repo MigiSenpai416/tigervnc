@@ -24,7 +24,7 @@
 #ifndef __RDR_FDOUTSTREAM_H__
 #define __RDR_FDOUTSTREAM_H__
 
-#include <sys/time.h>
+#include <core/time.h>
 
 #include <rdr/BufferedOutStream.h>
 
@@ -47,7 +47,7 @@ namespace rdr {
     bool flushBuffer() override;
     size_t writeFd(const uint8_t* data, size_t length);
     int fd;
-    struct timeval lastWrite;
+    core::Clock::time_point lastWrite;
   };
 
 }
